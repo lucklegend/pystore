@@ -184,14 +184,26 @@ class CreateAddressApiTests(APITestCase):
         self.assertEqual(response.data["city"], ["This field is required."])
         self.assertFalse(DeliveryAddress.objects.exists())
 
-    def test_rejects_a_country_outside_the_list(self):
-        for country in ("ZZ", ""):
-            with self.subTest(country=country):
+    def test_rejects_anything_but_an_exact_alpha_2_code(self):
+        cases = ("ZZ", "", None, "ph", "PHL", "608", "Philippines", {}, {"code": "PH"}, [], 0, False, "1" * 5000)
+        for country in cases:
+            with self.subTest(country=str(country)[:20]):
                 response = self.post(payload(country=country))
 
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("country", response.data)
         self.assertFalse(DeliveryAddress.objects.exists())
+
+    def test_patch_rejects_an_empty_country_and_keeps_the_saved_one(self):
+        address = make_address(self.user, country="SG")
+
+        for country in ({}, [], 0):
+            with self.subTest(country=country):
+                response = self.client.patch(address_url(address.pk), {"country": country}, format="json")
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        address.refresh_from_db()
+        self.assertEqual(address.country, "SG")
 
     def test_rejects_a_label_outside_the_choices(self):
         response = self.post(payload(label="work"))

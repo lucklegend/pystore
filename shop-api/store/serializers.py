@@ -1,4 +1,4 @@
-from django_countries.serializer_fields import CountryField
+from django_countries import countries
 from rest_framework import serializers
 
 from .models import Category, DeliveryAddress, Order, OrderItem, Product
@@ -41,7 +41,9 @@ class DeliveryAddressSerializer(serializers.ModelSerializer):
     one-default-per-user constraint (which would block moving the default).
     """
 
-    country = CountryField()
+    # Exactly an alpha-2 code from /api/countries/. django-countries' own CountryField also takes
+    # names, alpha-3 and numeric codes, and lets {}, [] or 0 through as an empty country.
+    country = serializers.ChoiceField(choices=list(countries))
     label_display = serializers.CharField(read_only=True)
     country_display = serializers.CharField(source="country.name", read_only=True)
 

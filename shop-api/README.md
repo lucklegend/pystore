@@ -121,6 +121,6 @@ Notes:
 - **Secrets.** With `DJANGO_DEBUG=0` the server refuses to start without non-default `DJANGO_SECRET_KEY` and `SSO_CLIENT_SECRET`.
 - **HTTPS.** Set `DJANGO_SECURE_COOKIES=1`. Behind a TLS-terminating proxy, the proxy must pass the original scheme and `SECURE_PROXY_SSL_HEADER` must be set to match. The settings do not set it, and without it an `http://` `next` to an allowed host passes the redirect check. The shop-web to shop-api link (`SHOP_API_URL`) carries the client secret and tokens, so it must be HTTPS or a private network.
 - **Media.** Django serves `/media/` only with `DJANGO_DEBUG=1`. In production the web server must serve `MEDIA_ROOT` at `/media/`, with `X-Content-Type-Options: nosniff`.
-- **Throttle.** The redeem throttle uses a per-process cache, so with several workers the limit applies per worker.
+- **Throttle.** The redeem and address-write throttles use a per-process cache, so with several workers the limit applies per worker.
 - **Sessions.** Schedule `manage.py clearsessions` (daily is fine). Anonymous visits to `/cms/login/` create session rows that nothing else removes.
 - **Login attempts.** There is no rate limit on password attempts at `/cms/login/`. Add one in the web server.

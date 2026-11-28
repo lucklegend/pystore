@@ -144,6 +144,17 @@ class UpdateAddressTests(TestCase):
         self.assertEqual((self.other.city, self.other.phone), ("Davao", "+63 917 000 0000"))
         self.assertEqual((saved.city, saved.phone), ("Davao", "+63 917 000 0000"))
 
+    def test_a_name_for_a_label_changed_meanwhile_from_other_is_dropped(self):
+        named = make_address(self.user, label=DeliveryAddress.Label.OTHER, custom_label="Lola's")
+        stale = DeliveryAddress.objects.get(pk=named.pk)
+        DeliveryAddress.objects.filter(pk=named.pk).update(label=DeliveryAddress.Label.HOME, custom_label="")
+
+        saved = update_address(stale, {"custom_label": "Tita's"})
+
+        named.refresh_from_db()
+        self.assertEqual((named.label, named.custom_label), (DeliveryAddress.Label.HOME, ""))
+        self.assertEqual(saved.label_display, "Home")
+
     def test_an_address_deleted_meanwhile_is_not_saved_again(self):
         DeliveryAddress.objects.filter(pk=self.other.pk).delete()
 

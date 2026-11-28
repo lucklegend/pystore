@@ -70,6 +70,9 @@ def update_address(address: DeliveryAddress, data: dict) -> DeliveryAddress:
             raise NotFound()
         for field, value in writable(data).items():
             setattr(current, field, value)
+        # The serializer applied this rule to the label it loaded; the label may have changed since.
+        if current.label != DeliveryAddress.Label.OTHER:
+            current.custom_label = ""
         if current.is_default:
             DeliveryAddress.objects.filter(user_id=user_id, is_default=True).exclude(pk=current.pk).update(
                 is_default=False
