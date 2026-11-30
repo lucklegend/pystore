@@ -22,13 +22,19 @@ class ProductListTests(StorefrontTestCase):
         self.api.list_products.assert_called_once_with({"page": 2, "search": "tea", "category": "3"})
 
     def test_drops_invalid_filters(self):
-        for page_param in ("0", "-1", "abc"):
-            with self.subTest(page=page_param):
+        # "²" passes str.isdigit() but int() rejects it; 5000 digits is past int()'s conversion limit.
+        for page_param in ("0", "-1", "abc", "²", "9" * 5000):
+            with self.subTest(page=page_param[:10]):
                 self.api.list_products.reset_mock()
 
                 self.client.get("/shop/", {"category": "all", "page": page_param})
 
                 self.api.list_products.assert_called_once_with({"page": 1})
+
+    def test_does_not_forward_a_category_written_with_non_ascii_digits(self):
+        self.client.get("/shop/", {"category": "²"})
+
+        self.api.list_products.assert_called_once_with({"page": 1})
 
     def test_renders_products_and_pager_links(self):
         self.api.list_products.return_value = page(
@@ -149,8 +155,8 @@ class CartTests(StorefrontTestCase):
     def test_update_rejects_non_numbers(self):
         self.fill_cart({1: 2})
 
-        for raw in ("", "-1", "two", "1.5"):
-            with self.subTest(raw=raw):
+        for raw in ("", "-1", "two", "1.5", "²", "9" * 5000):
+            with self.subTest(raw=raw[:10]):
                 response = self.client.post("/shop/cart/update/1/", {"quantity": raw})
 
                 self.assertEqual(self.cart(), {1: 2})
@@ -435,6 +441,18 @@ class OrderViewTests(StorefrontTestCase):
         self.api.list_orders.assert_called_once_with(2)
         self.assertContains(response, "#7")
         self.assertEqual(response.context["next_query"], "page=3")
+
+    def test_order_list_falls_back_to_the_first_page_for_an_invalid_page(self):
+        self.log_in()
+        self.api.list_orders.return_value = page([order(7)])
+        for page_param in ("0", "abc", "²", "9" * 5000):
+            with self.subTest(page=page_param[:10]):
+                self.api.list_orders.reset_mock()
+
+                response = self.client.get("/shop/orders/", {"page": page_param})
+
+                self.assertEqual(response.status_code, 200)
+                self.api.list_orders.assert_called_once_with(1)
 
     def test_order_detail_offers_cancel_only_while_pending(self):
         self.log_in()

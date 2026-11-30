@@ -26,13 +26,12 @@ def page_query(request: HttpRequest, page: int) -> str:
 def product_list(request: HttpRequest) -> HttpResponse:
     search = request.GET.get("q", "").strip()
     category = request.GET.get("category", "")
-    page_param = request.GET.get("page", "1")
-    page = int(page_param) if page_param.isdigit() and int(page_param) > 0 else 1
+    page = parse_page(request.GET.get("page", "1"))
 
     params = {"page": page}
     if search:
         params["search"] = search
-    if category.isdigit():
+    if category.isdecimal():
         params["category"] = category
 
     data = request.shop_api.list_products(params)
@@ -66,15 +65,24 @@ def cart_add(request: HttpRequest, product_id: int) -> HttpResponse:
     return redirect("storefront:cart")
 
 
-def parse_address_id(raw: str) -> int | None:
-    """Return the posted address id, or None if it isn't a plain digit string Python can convert."""
+def parse_whole_number(raw: str) -> int | None:
+    """Return raw as an int if it is only decimal digits, or None.
+
+    isdecimal() rather than isdigit(): isdigit() also accepts characters such as "²" that int()
+    rejects. A digit string past Python's int-conversion limit (4300 digits) is None too.
+    """
     if not raw.isdecimal():
         return None
     try:
         return int(raw)
     except ValueError:
-        # Past Python's int-conversion digit limit. No real id is that long.
         return None
+
+
+def parse_page(raw: str) -> int:
+    """Return the requested page number, or 1 if it isn't a positive whole number."""
+    page = parse_whole_number(raw)
+    return page if page else 1
 
 
 def preselected_address_id(addresses: list[dict], picked: int | None) -> int | None:
@@ -161,11 +169,11 @@ def cart_address_add(request: HttpRequest) -> HttpResponse:
 
 @require_POST
 def cart_update(request: HttpRequest, product_id: int) -> HttpResponse:
-    raw = request.POST.get("quantity", "")
-    if raw.isdigit():
-        Cart(request.session).set(product_id, int(raw))
-    else:
+    quantity = parse_whole_number(request.POST.get("quantity", ""))
+    if quantity is None:
         messages.error(request, "Quantity must be a whole number.")
+    else:
+        Cart(request.session).set(product_id, quantity)
     return redirect("storefront:cart")
 
 
@@ -186,7 +194,7 @@ def checkout(request: HttpRequest) -> HttpResponse:
     if not cart.lines:
         messages.info(request, "Your cart is empty.")
         return redirect("storefront:cart")
-    address_id = parse_address_id(request.POST.get("delivery_address", ""))
+    address_id = parse_whole_number(request.POST.get("delivery_address", ""))
     if address_id is None:
         messages.error(request, "Choose a delivery address.")
         return redirect("storefront:cart")
@@ -207,8 +215,7 @@ def checkout(request: HttpRequest) -> HttpResponse:
 
 @shop_login_required
 def order_list(request: HttpRequest) -> HttpResponse:
-    page_param = request.GET.get("page", "1")
-    page = int(page_param) if page_param.isdigit() and int(page_param) > 0 else 1
+    page = parse_page(request.GET.get("page", "1"))
     data = request.shop_api.list_orders(page)
     context = {
         "orders": data["results"],

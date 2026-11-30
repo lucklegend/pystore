@@ -20,8 +20,29 @@ from .serializers import (
 from .services import cancel_order, place_order
 
 
+# The largest primary key a row can have: SQLite's INTEGER and a bigint column are both signed
+# 64-bit. A bigger number in a query raises OverflowError on SQLite instead of matching nothing.
+MAX_ID = 2**63 - 1
+
+
+def parse_id(raw: str) -> int | None:
+    """Return raw as an id if it is decimal digits naming a possible row, or None.
+
+    isdecimal() rather than isdigit(): isdigit() also accepts characters such as "²" that int()
+    rejects. int() also refuses strings past 4300 digits.
+    """
+    if not raw.isdecimal():
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value <= MAX_ID else None
+
+
 def parse_id_list(raw: str) -> list[int]:
-    return [int(part) for part in raw.split(",") if part.strip().isdigit()]
+    ids = (parse_id(part.strip()) for part in raw.split(","))
+    return [value for value in ids if value is not None]
 
 
 class CategoryViewSet(viewsets.ModelViewSet):
@@ -49,8 +70,10 @@ class ProductViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(is_active=True)
 
         category = self.request.query_params.get("category", "")
-        if category.isdigit():
-            queryset = queryset.filter(category_id=int(category))
+        if category.isdecimal():
+            # A number too large to be an id names no category, like an unknown one.
+            category_id = parse_id(category)
+            queryset = queryset.filter(category_id=category_id) if category_id is not None else queryset.none()
 
         ids = self.request.query_params.get("ids")
         if ids is not None:

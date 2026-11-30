@@ -6,15 +6,14 @@ from django.shortcuts import redirect, render
 from ..api import ApiError
 from ..decorators import shop_staff_required
 from ..forms import ProductForm, apply_api_errors
-from .shop import page_query
+from .shop import page_query, parse_page
 
 PRODUCT_FIELDS = ("name", "category", "description", "price", "stock", "image_url", "is_active")
 
 
 @shop_staff_required
 def manage_products(request: HttpRequest) -> HttpResponse:
-    page_param = request.GET.get("page", "1")
-    page = int(page_param) if page_param.isdigit() and int(page_param) > 0 else 1
+    page = parse_page(request.GET.get("page", "1"))
     search = request.GET.get("q", "").strip()
     params = {"page": page, "page_size": 20, "ordering": "name"}
     if search:
