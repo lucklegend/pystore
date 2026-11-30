@@ -66,6 +66,17 @@ def cart_add(request: HttpRequest, product_id: int) -> HttpResponse:
     return redirect("storefront:cart")
 
 
+def parse_address_id(raw: str) -> int | None:
+    """Return the posted address id, or None if it isn't a plain digit string Python can convert."""
+    if not raw.isdecimal():
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        # Past Python's int-conversion digit limit. No real id is that long.
+        return None
+
+
 def preselected_address_id(addresses: list[dict], picked: int | None) -> int | None:
     """This visit's pick while it is still listed, else the default, else the newest address.
 
@@ -175,11 +186,10 @@ def checkout(request: HttpRequest) -> HttpResponse:
     if not cart.lines:
         messages.info(request, "Your cart is empty.")
         return redirect("storefront:cart")
-    raw_address = request.POST.get("delivery_address", "")
-    if not raw_address.isdecimal():
+    address_id = parse_address_id(request.POST.get("delivery_address", ""))
+    if address_id is None:
         messages.error(request, "Choose a delivery address.")
         return redirect("storefront:cart")
-    address_id = int(raw_address)
     # Kept so the cart still shows this address picked if the API turns the order down.
     request.session[DELIVERY_ADDRESS_KEY] = address_id
     try:
