@@ -1,6 +1,7 @@
+from django_countries import countries
 from rest_framework import serializers
 
-from .models import Category, Order, OrderItem, Product
+from .models import Category, DeliveryAddress, Order, OrderItem, Product
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -33,6 +34,54 @@ class ProductSerializer(serializers.ModelSerializer):
         return product.category.name if product.category else None
 
 
+class DeliveryAddressSerializer(serializers.ModelSerializer):
+    """A saved address. The owner and the default and cap rules are not here: see store.addresses.
+
+    `user` stays out of `fields`, so it can't be written, and DRF builds no validator from the
+    one-default-per-user constraint (which would block moving the default).
+    """
+
+    # Exactly an alpha-2 code from /api/countries/. django-countries' own CountryField also takes
+    # names, alpha-3 and numeric codes, and lets {}, [] or 0 through as an empty country.
+    country = serializers.ChoiceField(choices=list(countries))
+    label_display = serializers.CharField(read_only=True)
+    country_display = serializers.CharField(source="country.name", read_only=True)
+
+    class Meta:
+        model = DeliveryAddress
+        fields = [
+            "id",
+            "label",
+            "custom_label",
+            "label_display",
+            "is_default",
+            "recipient_name",
+            "phone",
+            "line1",
+            "line2",
+            "city",
+            "region",
+            "postcode",
+            "country",
+            "country_display",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def validate(self, attrs: dict) -> dict:
+        # The label this save ends with: a PATCH that leaves it out keeps the saved one.
+        if "label" in attrs:
+            label = attrs["label"]
+        elif self.instance is not None:
+            label = self.instance.label
+        else:
+            label = DeliveryAddress.Label.HOME
+        if label != DeliveryAddress.Label.OTHER:
+            attrs["custom_label"] = ""
+        return attrs
+
+
 class OrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
@@ -46,10 +95,12 @@ class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     total = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     username = serializers.CharField(source="user.username", read_only=True)
+    # The frozen copy from checkout, or null on orders placed before addresses existed.
+    shipping_address = serializers.DictField(read_only=True)
 
     class Meta:
         model = Order
-        fields = ["id", "username", "status", "created_at", "items", "total"]
+        fields = ["id", "username", "status", "created_at", "items", "total", "shipping_address"]
 
 
 class OrderLineSerializer(serializers.Serializer):
@@ -59,3 +110,6 @@ class OrderLineSerializer(serializers.Serializer):
 
 class OrderCreateSerializer(serializers.Serializer):
     items = OrderLineSerializer(many=True, allow_empty=False)
+    # A plain id, not a related field: place_order checks ownership and gives a missing id and
+    # another user's id the same error, so the response can't tell which ids exist.
+    delivery_address = serializers.IntegerField(min_value=1, required=False)

@@ -26,6 +26,13 @@ class ParseIdListTests(SimpleTestCase):
     def test_empty_string_gives_no_ids(self):
         self.assertEqual(parse_id_list(""), [])
 
+    def test_drops_ids_that_no_database_row_can_have(self):
+        # "²" passes str.isdigit() but int() rejects it. 5000 digits is past int()'s conversion
+        # limit. 2**63 is one past the largest id SQLite or a bigint column can hold.
+        raw = f"1,²,{'9' * 5000},{2**63},{2**63 - 1}"
+
+        self.assertEqual(parse_id_list(raw), [1, 2**63 - 1])
+
 
 class CategoryApiTests(APITestCase):
     def test_list_is_unpaginated_and_sorted_by_name(self):
@@ -99,9 +106,29 @@ class ProductListTests(APITestCase):
         make_product("Sencha", category=make_category("Tea"))
         make_product("Loose")
 
-        response = self.client.get(PRODUCTS, {"category": "tea"})
+        for category in ("tea", "²"):
+            with self.subTest(category=category):
+                response = self.client.get(PRODUCTS, {"category": category})
 
-        self.assertEqual(response.data["count"], 2)
+                self.assertEqual(response.data["count"], 2)
+
+    def test_a_category_id_too_large_for_the_database_matches_nothing(self):
+        make_product("Sencha", category=make_category("Tea"))
+
+        for category in (str(2**63), "9" * 5000):
+            with self.subTest(digits=len(category)):
+                response = self.client.get(PRODUCTS, {"category": category})
+
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data["count"], 0)
+
+    def test_drops_ids_too_large_for_the_database(self):
+        first = make_product("First")
+
+        response = self.client.get(PRODUCTS, {"ids": f"{first.pk},{2**63},{'9' * 5000}"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(names(response), ["First"])
 
     def test_filters_by_ids(self):
         first = make_product("First")

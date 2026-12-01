@@ -41,6 +41,17 @@ class ManageProductsTests(StorefrontTestCase):
         self.api.list_products.assert_called_once_with({"page": 1, "page_size": 20, "ordering": "name", "search": "ket"})
         self.assertContains(response, "Kettle")
 
+    def test_an_invalid_page_falls_back_to_the_first(self):
+        self.api.list_products.return_value = page([product(1)])
+        for page_param in ("0", "abc", "²", "9" * 5000):
+            with self.subTest(page=page_param[:10]):
+                self.api.list_products.reset_mock()
+
+                response = self.client.get("/shop/manage/products/", {"page": page_param})
+
+                self.assertEqual(response.status_code, 200)
+                self.api.list_products.assert_called_once_with({"page": 1, "page_size": 20, "ordering": "name"})
+
     def test_create_shows_an_empty_form(self):
         response = self.client.get("/shop/manage/products/new/")
 

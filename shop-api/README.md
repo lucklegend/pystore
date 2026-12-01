@@ -40,11 +40,19 @@ Authenticate with the header `Authorization: Token <key>`. The API takes no cook
 | POST/PUT/PATCH/DELETE | `/api/categories/…` | staff | |
 | GET | `/api/products/` | anyone | `?search=`, `?category=<id>`, `?ids=1,2`, `?ordering=price`, `?page=`, `?page_size=` |
 | POST/PUT/PATCH/DELETE | `/api/products/…` | staff | delete returns 409 if the product is in an order |
-| GET | `/api/orders/` | logged in | your own orders; staff see all |
-| POST | `/api/orders/` | logged in | `{items: [{product, quantity}]}`; checks and reserves stock |
+| GET | `/api/countries/` | anyone | `[{code, name}]`, ISO 3166-1 alpha-2, sorted by name, not paginated |
+| GET/POST | `/api/addresses/` | logged in | your own delivery addresses, default first, not paginated. 400 `{detail}` past 20 addresses |
+| GET/PUT/PATCH/DELETE | `/api/addresses/<id>/` | owner only, staff included | someone else's address is a 404 |
+| GET | `/api/orders/` | logged in | your own orders; staff see all. Each carries `shipping_address`, or `null` on orders from before addresses |
+| POST | `/api/orders/` | logged in | `{items: [{product, quantity}], delivery_address: <id>}`; checks and reserves stock. A missing address or one that isn't yours is 400 `{delivery_address: ["Choose one of your delivery addresses."]}` |
 | POST | `/api/orders/<id>/cancel/` | owner or staff | pending orders only; stock is returned |
 
 Customers only see active products. Staff see inactive ones too.
+
+**Delivery addresses.** Writable fields: `label` (`home`, `office` or `other`), `custom_label` (up to 50 characters, kept only with `other`), `is_default`, `recipient_name`, `phone`, `line1`, `line2`, `city`, `region`, `postcode`, `country` (alpha-2 code). Responses add `id`, `label_display`, `country_display`, `created_at` and `updated_at`.
+- A user has at most one default. Your first address becomes the default whatever you send. Setting `is_default: true` on another moves the default there. Setting it false, or deleting the default, leaves you with none: nothing is promoted.
+- Writes are throttled to 30 a minute per user.
+- An order copies the address at checkout, so editing or deleting it later doesn't change past orders.
 
 ## The CMS
 
@@ -113,6 +121,6 @@ Notes:
 - **Secrets.** With `DJANGO_DEBUG=0` the server refuses to start without non-default `DJANGO_SECRET_KEY` and `SSO_CLIENT_SECRET`.
 - **HTTPS.** Set `DJANGO_SECURE_COOKIES=1`. Behind a TLS-terminating proxy, the proxy must pass the original scheme and `SECURE_PROXY_SSL_HEADER` must be set to match. The settings do not set it, and without it an `http://` `next` to an allowed host passes the redirect check. The shop-web to shop-api link (`SHOP_API_URL`) carries the client secret and tokens, so it must be HTTPS or a private network.
 - **Media.** Django serves `/media/` only with `DJANGO_DEBUG=1`. In production the web server must serve `MEDIA_ROOT` at `/media/`, with `X-Content-Type-Options: nosniff`.
-- **Throttle.** The redeem throttle uses a per-process cache, so with several workers the limit applies per worker.
+- **Throttle.** The redeem and address-write throttles use a per-process cache, so with several workers the limit applies per worker.
 - **Sessions.** Schedule `manage.py clearsessions` (daily is fine). Anonymous visits to `/cms/login/` create session rows that nothing else removes.
 - **Login attempts.** There is no rate limit on password attempts at `/cms/login/`. Add one in the web server.

@@ -1,13 +1,18 @@
 from django.db.models import ProtectedError, QuerySet
+from django_countries import countries
 from rest_framework import filters, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
+from rest_framework.views import APIView
 
-from .models import Category, Order, Product
+from .addresses import create_address, delete_address, update_address
+from .models import Category, DeliveryAddress, Order, Product
 from .permissions import IsStaffOrReadOnly
 from .serializers import (
     CategorySerializer,
+    DeliveryAddressSerializer,
     OrderCreateSerializer,
     OrderSerializer,
     ProductSerializer,
@@ -15,8 +20,29 @@ from .serializers import (
 from .services import cancel_order, place_order
 
 
+# The largest primary key a row can have: SQLite's INTEGER and a bigint column are both signed
+# 64-bit. A bigger number in a query raises OverflowError on SQLite instead of matching nothing.
+MAX_ID = 2**63 - 1
+
+
+def parse_id(raw: str) -> int | None:
+    """Return raw as an id if it is decimal digits naming a possible row, or None.
+
+    isdecimal() rather than isdigit(): isdigit() also accepts characters such as "²" that int()
+    rejects. int() also refuses strings past 4300 digits.
+    """
+    if not raw.isdecimal():
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value <= MAX_ID else None
+
+
 def parse_id_list(raw: str) -> list[int]:
-    return [int(part) for part in raw.split(",") if part.strip().isdigit()]
+    ids = (parse_id(part.strip()) for part in raw.split(","))
+    return [value for value in ids if value is not None]
 
 
 class CategoryViewSet(viewsets.ModelViewSet):
@@ -44,8 +70,10 @@ class ProductViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(is_active=True)
 
         category = self.request.query_params.get("category", "")
-        if category.isdigit():
-            queryset = queryset.filter(category_id=int(category))
+        if category.isdecimal():
+            # A number too large to be an id names no category, like an unknown one.
+            category_id = parse_id(category)
+            queryset = queryset.filter(category_id=category_id) if category_id is not None else queryset.none()
 
         ids = self.request.query_params.get("ids")
         if ids is not None:
@@ -60,6 +88,46 @@ class ProductViewSet(viewsets.ModelViewSet):
                 {"detail": "This product appears in orders and can't be deleted. Mark it inactive instead."},
                 status=status.HTTP_409_CONFLICT,
             )
+
+
+class CountryListView(APIView):
+    """ISO 3166-1 countries for the address forms, sorted by name: [{code, name}, ...]."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request: Request) -> Response:
+        return Response([{"code": country.code, "name": country.name} for country in countries])
+
+
+class DeliveryAddressViewSet(viewsets.ModelViewSet):
+    """The caller's own delivery addresses, default first.
+
+    Own-only for everyone, staff included, so another user's id is a 404 on every verb.
+    """
+
+    serializer_class = DeliveryAddressSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+    # Per user, on writes only: shop-web lists the addresses on every cart view.
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "addresses"
+
+    def get_throttles(self) -> list[BaseThrottle]:
+        if self.request.method in permissions.SAFE_METHODS:
+            return []
+        return super().get_throttles()
+
+    def get_queryset(self) -> QuerySet[DeliveryAddress]:
+        return DeliveryAddress.objects.filter(user=self.request.user)
+
+    def perform_create(self, serializer: DeliveryAddressSerializer) -> None:
+        serializer.instance = create_address(self.request.user, serializer.validated_data)
+
+    def perform_update(self, serializer: DeliveryAddressSerializer) -> None:
+        serializer.instance = update_address(serializer.instance, serializer.validated_data)
+
+    def perform_destroy(self, instance: DeliveryAddress) -> None:
+        delete_address(instance)
 
 
 class OrderViewSet(
@@ -85,7 +153,7 @@ class OrderViewSet(
         serializer = OrderCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         lines = [(line["product"], line["quantity"]) for line in serializer.validated_data["items"]]
-        order = place_order(request.user, lines)
+        order = place_order(request.user, lines, serializer.validated_data.get("delivery_address"))
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
