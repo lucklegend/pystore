@@ -9,8 +9,11 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
+from wagtail.admin.utils import get_user_display_name
 
 from accounts.models import HandoffCode
+from accounts.names import BLANK_MESSAGE, HIDDEN_CHARACTER_MESSAGE, TOO_LONG_MESSAGE
+from accounts.serializers import PASSWORD_TOO_SIMILAR_MESSAGE
 from accounts.services import mint_code, redeem_code
 from accounts.views import INVALID_HANDOFF
 from config.fixture_secrets import USER_PASSWORD, WRONG_PASSWORD
@@ -33,7 +36,15 @@ CLIENT_SECRET = secrets.token_urlsafe(32)
 
 class RegisterTests(APITestCase):
     def register(self, **overrides):
-        payload = {"username": "alice", "email": "alice@example.com", "password": USER_PASSWORD, **overrides}
+        payload = {
+            "username": "alice",
+            "email": "alice@example.com",
+            "password": USER_PASSWORD,
+            "full_name": "Alice Reyes",
+            **overrides,
+        }
+        # An override of None leaves the key out.
+        payload = {key: value for key, value in payload.items() if value is not None}
         return self.client.post(REGISTER, payload, format="json")
 
     def test_creates_user_and_returns_token(self):
@@ -46,7 +57,13 @@ class RegisterTests(APITestCase):
         self.assertEqual(response.data["token"], Token.objects.get(user=user).key)
         self.assertEqual(
             response.data["user"],
-            {"id": user.pk, "username": "alice", "email": "alice@example.com", "full_name": "", "is_staff": False},
+            {
+                "id": user.pk,
+                "username": "alice",
+                "email": "alice@example.com",
+                "full_name": "Alice Reyes",
+                "is_staff": False,
+            },
         )
         self.assertNotIn("password", response.data["user"])
 
@@ -54,6 +71,45 @@ class RegisterTests(APITestCase):
         self.register(is_staff=True)
 
         self.assertFalse(User.objects.get(username="alice").is_staff)
+
+    def test_stores_the_cleaned_name_split_at_the_first_space(self):
+        response = self.register(full_name="  Alice \t Reyes\nMaria ")
+
+        user = User.objects.get(username="alice")
+        self.assertEqual((user.first_name, user.last_name), ("Alice", "Reyes Maria"))
+        self.assertEqual(response.data["user"]["full_name"], "Alice Reyes Maria")
+
+    def test_ignores_first_and_last_name_in_the_payload(self):
+        self.register(first_name="Mallory", last_name="Admin")
+
+        user = User.objects.get(username="alice")
+        self.assertEqual((user.first_name, user.last_name), ("Alice", "Reyes"))
+
+    def test_rejects_a_missing_or_unusable_name(self):
+        cases = {
+            "missing": (None, BLANK_MESSAGE),
+            "blank": ("", BLANK_MESSAGE),
+            "whitespace only": (" \t\n ", BLANK_MESSAGE),
+            "too long": ("a" * 101, TOO_LONG_MESSAGE),
+            "control character": ("Alice\x1bReyes", HIDDEN_CHARACTER_MESSAGE),
+            "bidi override": ("Alice \u202eseyeR", HIDDEN_CHARACTER_MESSAGE),
+        }
+        for label, (full_name, message) in cases.items():
+            with self.subTest(label):
+                response = self.register(full_name=full_name)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["full_name"], [message])
+        self.assertFalse(User.objects.exists())
+
+    def test_rejects_a_password_like_the_name(self):
+        full_name = "Alice Reyes Maria"
+
+        response = self.register(full_name=full_name, password=full_name.replace(" ", ""))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["password"], [PASSWORD_TOO_SIMILAR_MESSAGE])
+        self.assertFalse(User.objects.exists())
 
     def test_rejects_duplicate_email_case_insensitively(self):
         User.objects.create_user(username="existing", email="Alice@Example.com", password=USER_PASSWORD)
@@ -309,3 +365,127 @@ class MeTests(APITestCase):
 
     def test_requires_authentication(self):
         self.assertEqual(self.client.get(ME).status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class MeUpdateTests(APITestCase):
+    def setUp(self):
+        cache.clear()  # the write throttle's history lives in the cache and would carry over between tests
+        self.user = make_user("alice")
+        self.client.force_authenticate(self.user)
+
+    def patch(self, payload):
+        return self.client.patch(ME, payload, format="json")
+
+    def name_columns(self, user=None):
+        user = user or self.user
+        user.refresh_from_db()
+        return user.first_name, user.last_name
+
+    def test_sets_the_name_and_returns_the_user(self):
+        neighbour = make_user()
+
+        response = self.patch({"full_name": "  Alice   Reyes "})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            {
+                "id": self.user.pk,
+                "username": "alice",
+                "email": "alice@example.com",
+                "full_name": "Alice Reyes",
+                "is_staff": False,
+            },
+        )
+        self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+        self.assertEqual(self.name_columns(neighbour), ("", ""))
+        self.assertEqual(self.client.get(ME).data["full_name"], "Alice Reyes")
+
+    def test_works_with_the_token_shop_web_sends(self):
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {Token.objects.create(user=self.user).key}")
+
+        response = self.patch({"full_name": "Alice Reyes"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+
+    def test_rejects_a_missing_blank_or_invalid_name_and_keeps_the_old_one(self):
+        User.objects.filter(pk=self.user.pk).update(first_name="Alice", last_name="Reyes")
+        cases = {
+            "missing": ({}, BLANK_MESSAGE),
+            "blank": ({"full_name": ""}, BLANK_MESSAGE),
+            "whitespace only": ({"full_name": "   "}, BLANK_MESSAGE),
+            "too long": ({"full_name": "a" * 101}, TOO_LONG_MESSAGE),
+            "bidi isolate": ({"full_name": "Alice \u2067Reyes"}, HIDDEN_CHARACTER_MESSAGE),
+        }
+        for label, (payload, message) in cases.items():
+            with self.subTest(label):
+                response = self.patch(payload)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data, {"full_name": [message]})
+                self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+
+    def test_ignores_every_other_field(self):
+        response = self.patch(
+            {
+                "full_name": "Alice Reyes",
+                "is_staff": True,
+                "is_superuser": True,
+                "username": "mallory",
+                "email": "mallory@example.com",
+                "first_name": "Mallory",
+                "last_name": "Admin",
+                "password": WRONG_PASSWORD,
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertEqual(
+            (self.user.username, self.user.email, self.user.first_name, self.user.last_name),
+            ("alice", "alice@example.com", "Alice", "Reyes"),
+        )
+        self.assertFalse(self.user.is_staff)
+        self.assertFalse(self.user.is_superuser)
+        self.assertTrue(self.user.check_password(USER_PASSWORD))
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(None)
+
+        response = self.patch({"full_name": "Alice Reyes"})
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.name_columns(), ("", ""))
+
+    def test_put_is_not_allowed(self):
+        response = self.client.put(ME, {"full_name": "Alice Reyes"}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(self.name_columns(), ("", ""))
+
+    def allowed_per_window(self) -> int:
+        allowed, _ = ScopedRateThrottle().parse_rate(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["account"])
+        return allowed
+
+    def test_writes_are_throttled_per_user_and_reads_are_not(self):
+        for _ in range(self.allowed_per_window()):
+            self.patch({"full_name": "Alice Reyes"})
+
+        throttled = self.patch({"full_name": "Alice Cruz"})
+        reading = self.client.get(ME)
+        someone_else = make_user()
+        self.client.force_authenticate(someone_else)
+        their_write = self.patch({"full_name": "Bea Santos"})
+
+        self.assertEqual(throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+        self.assertEqual(reading.status_code, status.HTTP_200_OK)
+        self.assertEqual(their_write.status_code, status.HTTP_200_OK)
+
+    def test_the_cms_shows_the_name_set_here(self):
+        self.patch({"full_name": "Alice Reyes Maria"})
+
+        self.user.refresh_from_db()
+        self.assertEqual(get_user_display_name(self.user), "Alice Reyes Maria")

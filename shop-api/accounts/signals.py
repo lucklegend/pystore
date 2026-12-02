@@ -20,9 +20,13 @@ def forget_login_session(sender, request: HttpRequest, user: AbstractUser | None
     LoginSession.objects.filter(session_key=request.session.session_key).delete()
 
 
-def sync_moderators(sender, instance: AbstractUser, raw: bool, **kwargs) -> None:
+def sync_moderators(sender, instance: AbstractUser, raw: bool, update_fields: frozenset[str] | None, **kwargs) -> None:
     """Staff who are not superusers moderate in the CMS; anyone who loses staff stops. Other groups are left alone."""
     if raw:  # loaddata: the user's groups arrive with the fixture
+        return
+    # A save that wrote neither flag (last_login, a password rehash, a name change) changed no privilege,
+    # and the flags on the instance may be stale or unsaved, so they must not decide the groups.
+    if update_fields is not None and not update_fields & {"is_staff", "is_superuser"}:
         return
     group = Group.objects.filter(name=MODERATORS_GROUP).first()
     if group is None:

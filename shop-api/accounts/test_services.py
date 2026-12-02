@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from accounts.models import HandoffCode, LoginSession
+from accounts.names import set_full_name
 from accounts.services import (
     SESSION_EPOCH_KEY,
     is_cms_eligible,
@@ -253,6 +254,30 @@ class ModeratorsSyncTests(TestCase):
         user = make_user(is_staff=True)
 
         user.is_superuser = True
+        user.save()
+
+        self.assertTrue(self.is_moderator(user))
+
+    def test_name_change_ignores_an_unsaved_staff_flag(self):
+        user = make_user()
+        user.is_staff = True  # in memory only, as a stale or unsaved instance holds it
+
+        set_full_name(user, "Ana Reyes")
+
+        self.assertFalse(self.is_moderator(user))
+
+    def test_partial_save_that_writes_the_staff_flag_syncs(self):
+        user = make_user()
+
+        user.is_staff = True
+        user.save(update_fields=["is_staff"])
+
+        self.assertTrue(self.is_moderator(user))
+
+    def test_full_save_resyncs_even_when_the_flags_did_not_change(self):
+        user = make_user(is_staff=True)
+        user.groups.remove(self.moderators)
+
         user.save()
 
         self.assertTrue(self.is_moderator(user))
