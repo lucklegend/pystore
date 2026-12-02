@@ -1,10 +1,11 @@
 from django.urls import path
 
-from .views import addresses, auth, manage, shop, sso
+from .views import account, addresses, auth, manage, shop, sso
 
 app_name = "storefront"
 
 urlpatterns = [
+    path("account/", account.account_details, name="account"),
     path("account/login/", auth.login_view, name="login"),
     path("account/register/", auth.register_view, name="register"),
     path("account/logout/", auth.logout_view, name="logout"),

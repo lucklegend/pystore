@@ -11,6 +11,10 @@ from .api import ApiError
 # shop-api enforces the limit, and its 400 stays the backstop.
 MAX_ADDRESSES = 20
 
+# A mirror of the API's limit on a full name, so the form can say so before a request.
+# shop-api enforces it, and its 400 stays the backstop.
+FULL_NAME_MAX_LENGTH = 100
+
 
 def apply_api_errors(form: forms.Form, error: ApiError) -> None:
     """Show a 400 from the API on the form fields whose names match the API's."""
@@ -27,7 +31,23 @@ class LoginForm(forms.Form):
     password = forms.CharField(widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
 
 
+def full_name_field() -> forms.CharField:
+    return forms.CharField(
+        label="Full name",
+        max_length=FULL_NAME_MAX_LENGTH,
+        error_messages={
+            "required": "Enter your name.",
+            "max_length": f"Keep your name to {FULL_NAME_MAX_LENGTH} characters or fewer.",
+            "null_characters_not_allowed": (
+                "Your name has a hidden character we can't accept. Try typing it instead of pasting it."
+            ),
+        },
+        widget=forms.TextInput(attrs={"autocomplete": "name", "dir": "auto"}),
+    )
+
+
 class RegisterForm(forms.Form):
+    full_name = full_name_field()
     username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={"autocomplete": "username"}))
     email = forms.EmailField(widget=forms.EmailInput(attrs={"autocomplete": "email"}))
     password = forms.CharField(widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}))
@@ -40,6 +60,10 @@ class RegisterForm(forms.Form):
         if data.get("password") and data.get("password") != data.get("password_confirm"):
             self.add_error("password_confirm", "Passwords don't match.")
         return data
+
+
+class AccountForm(forms.Form):
+    full_name = full_name_field()
 
 
 class ProductForm(forms.Form):

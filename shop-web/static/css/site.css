@@ -158,6 +158,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, .button:focus
 .field.has-error input, .field.has-error select { border-color: var(--danger); }
 .field-error { color: var(--danger); font-size: 0.875rem; margin: 0; }
 
+/* Account page */
+.account-details { margin: 0 0 4px; }
+.account-details dt { font-weight: 600; font-size: 0.9rem; }
+.account-details dd { margin: 2px 0 12px; overflow-wrap: anywhere; }
+
 /* Tables */
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 20px; }
 .table { width: 100%; border-collapse: collapse; }
