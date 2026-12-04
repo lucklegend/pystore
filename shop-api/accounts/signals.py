@@ -1,4 +1,5 @@
 """Signal handlers, connected in AccountsConfig.ready()."""
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AbstractUser, Group
 from django.http import HttpRequest
 
@@ -35,3 +36,31 @@ def sync_moderators(sender, instance: AbstractUser, raw: bool, update_fields: fr
         instance.groups.add(group)
     elif not instance.is_staff:
         instance.groups.remove(group)
+
+
+def drop_moderators_without_staff(
+    sender, instance: AbstractUser | Group, action: str, pk_set: set[int] | None, using: str, **kwargs
+) -> None:
+    """Take Moderators back from anyone a group write put there who is not staff, from either side of the relation.
+
+    It only ever removes. Adding here would undo an administrator taking a staff user out of Moderators by hand.
+    """
+    if action != "post_add" or not pk_set:
+        return
+    group = Group.objects.using(using).filter(name=MODERATORS_GROUP).first()
+    if group is None:
+        return
+    if isinstance(instance, Group):
+        if instance.pk != group.pk:
+            return
+        candidates = pk_set
+    else:
+        if group.pk not in pk_set:
+            return
+        candidates = {instance.pk}
+    # Read the flag from the database: an M2M write does not save it, so the instance's copy may be stale or unsaved.
+    demoted = list(
+        get_user_model().objects.using(using).filter(pk__in=candidates, is_staff=False).values_list("pk", flat=True)
+    )
+    if demoted:
+        group.user_set.remove(*demoted)
