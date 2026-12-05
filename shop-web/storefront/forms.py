@@ -37,9 +37,10 @@ class LoginForm(forms.Form):
 def validate_name_is_visible(value: str) -> None:
     """Reject a name with nothing a reader can see, such as one made only of zero-width characters.
 
-    Mirrors the API's rule: whitespace and Unicode format characters (category Cf) are not visible.
+    Mirrors the API's rule: whitespace, controls, lone surrogates and Unicode format characters
+    (categories Cc, Cs, Cf) are not visible.
     """
-    if not any(not char.isspace() and unicodedata.category(char) != "Cf" for char in value):
+    if not any(not char.isspace() and unicodedata.category(char) not in {"Cc", "Cf", "Cs"} for char in value):
         raise ValidationError(FULL_NAME_BLANK_MESSAGE, code="required")
 
 

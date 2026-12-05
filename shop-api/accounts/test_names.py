@@ -77,7 +77,7 @@ class CleanFullNameTests(SimpleTestCase):
         for char in BIDI_CONTROLS:
             with self.subTest(code=f"U+{ord(char):04X}"):
                 self.assert_rejected(f"Ana{char}Reyes", HIDDEN_CHARACTER_MESSAGE)
-                self.assert_rejected(char, HIDDEN_CHARACTER_MESSAGE)
+                self.assert_rejected(char, BLANK_MESSAGE)
 
     def test_rejects_lone_surrogates(self):
         # A JSON body can carry "\ud800", which the database can't store as UTF-8.

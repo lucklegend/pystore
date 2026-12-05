@@ -30,11 +30,12 @@ def is_whitespace(char: str) -> bool:
 
 
 def is_visible(char: str) -> bool:
-    """A character a reader can see: not whitespace and not a Unicode format character (category Cf).
+    """A character a reader can see: not whitespace, not a control or lone surrogate, not a format character.
 
-    Format characters (zero-width space, joiners, word joiner, BOM, bidi marks) draw nothing on their own.
+    Format characters (category Cf: zero-width space, joiners, word joiner, BOM, bidi marks) draw nothing on
+    their own. Controls and surrogates are rejected as hidden anyway, so a name of only those is blank.
     """
-    return not is_whitespace(char) and unicodedata.category(char) != "Cf"
+    return not is_whitespace(char) and unicodedata.category(char) not in {"Cc", "Cf", "Cs"}
 
 
 def is_hidden(char: str) -> bool:
