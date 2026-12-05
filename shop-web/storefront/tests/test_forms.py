@@ -48,6 +48,12 @@ class RegisterFormTests(SimpleTestCase):
         self.assertFalse(form.is_valid())
         self.assertEqual(form.errors["full_name"], ["Keep your name to 100 characters or fewer."])
 
+    def test_name_with_nothing_visible_is_invalid(self):
+        form = RegisterForm(self.data(full_name="​‍"))
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
     def test_valid_when_passwords_match(self):
         self.assertTrue(RegisterForm(self.data()).is_valid())
 
@@ -83,6 +89,21 @@ class AccountFormTests(SimpleTestCase):
 
                 self.assertFalse(form.is_valid())
                 self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
+    def test_names_with_nothing_visible_get_the_blank_message(self):
+        # CR-1: same rule as the API. Controls, lone surrogates and format characters are not visible.
+        surrogate = chr(0xD800)
+        for name in ("\x1c", "\x85", surrogate, "​", "‍", "⁠", "﻿", " ​ ", "​‍"):
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in name]):
+                form = AccountForm({"full_name": name})
+
+                self.assertFalse(form.is_valid())
+                self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
+    def test_a_joiner_between_letters_is_accepted(self):
+        form = AccountForm({"full_name": "a‍b"})
+
+        self.assertTrue(form.is_valid(), form.errors)
 
     def test_name_over_the_limit_is_invalid(self):
         form = AccountForm({"full_name": "a" * (FULL_NAME_MAX_LENGTH + 1)})

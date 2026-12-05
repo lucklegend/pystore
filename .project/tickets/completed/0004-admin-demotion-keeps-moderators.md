@@ -47,3 +47,22 @@ asserts the user's groups afterwards.
 
 - `shop-api/accounts/signals.py`, or a custom `UserAdmin` in `shop-api/accounts/admin.py`.
 - `shop-api/accounts/test_services.py` (`ModeratorsSyncTests`) or the CMS access tests.
+
+## Delivered (2026-12-06, PR #6, merge gate passed)
+
+- **Behaviour.** Only staff can be in Moderators. An `m2m_changed` receiver on `User.groups.through`
+  (`post_add` only) re-reads `is_staff` from the database and silently removes Moderators from anyone who
+  isn't staff, superusers included. It never adds the group. Demoting someone in `/admin/` now drops them
+  from the group even when the box stays ticked.
+- **Data.** Migration `accounts.0004_drop_non_staff_moderators` removes existing non-staff members. Its
+  reverse is a no-op, and the shop-api README says so (CR-3). The dev DB had no such members.
+- **Where.** `shop-api/accounts/signals.py`, `apps.py`, `migrations/0004_drop_non_staff_moderators.py`,
+  `README.md`. Tests are in `test_services.py`, `test_admin_users.py` and `test_moderators_cleanup.py`.
+- **Decisions.**
+  - The group is dropped silently, with no form error.
+  - The cleanup migration ships.
+  - A signal receiver rather than a `UserAdmin` override, so the CMS, the shell and `/admin/` are all
+    covered.
+- **Known limits.** These are from the security review notes. A race exists on PostgreSQL only
+  (`select_for_update` would fix it). An operator `loaddata` that demotes a member keeps the membership.
+  The group is found by its name, which is ticket 0005.

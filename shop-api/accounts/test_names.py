@@ -56,6 +56,20 @@ class CleanFullNameTests(SimpleTestCase):
             with self.subTest(value=value):
                 self.assert_rejected(value, BLANK_MESSAGE)
 
+    def test_names_with_nothing_visible_get_the_blank_message(self):
+        # CR-1: controls (Cc), lone surrogates (Cs) and format characters (Cf) draw nothing, so a name made
+        # only of them, with or without spaces around them, is blank rather than "hidden character".
+        surrogate = chr(0xD800)
+        cases = ["\x1c", "\x00", "\x7f", "\x85", surrogate, "​", "‍", "⁠", "﻿",
+                 " ​ ", "​‍﻿", f"\x1c ​ {surrogate}"]
+        for value in cases:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in value]):
+                self.assert_rejected(value, BLANK_MESSAGE)
+
+    def test_a_visible_letter_next_to_hidden_characters_is_not_blank(self):
+        self.assert_rejected("a\x00", HIDDEN_CHARACTER_MESSAGE)
+        self.assertEqual(clean_full_name("​Ana​"), "​Ana​")
+
     def test_length_cap_counts_the_cleaned_name(self):
         self.assertEqual(clean_full_name("a" * FULL_NAME_MAX_LENGTH), "a" * FULL_NAME_MAX_LENGTH)
         self.assertEqual(clean_full_name(f"  {'a' * 50}   {'b' * 49}  "), f"{'a' * 50} {'b' * 49}")

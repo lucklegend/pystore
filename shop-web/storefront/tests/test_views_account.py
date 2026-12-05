@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.test import Client
 
 from storefront.api import ApiError
@@ -46,6 +47,22 @@ class AccountPageTests(StorefrontTestCase):
 
         self.assertEqual(self.client.session[USER_KEY]["full_name"], "Alice Reyes")
         self.assertEqual(self.client.session[TOKEN_KEY], "secret-token")
+
+    def test_get_with_an_unchanged_account_sends_no_session_cookie(self):
+        # CR-2: resending the signed cookie could overwrite a cart change made in another tab.
+        self.api.me.return_value = CUSTOMER
+
+        response = self.client.get(URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
+
+    def test_get_with_a_changed_account_sends_the_session_cookie(self):
+        self.api.me.return_value = NAMED
+
+        response = self.client.get(URL)
+
+        self.assertIn(settings.SESSION_COOKIE_NAME, response.cookies)
 
     def test_no_name_yet_shows_the_line_and_an_empty_field(self):
         self.api.me.return_value = CUSTOMER

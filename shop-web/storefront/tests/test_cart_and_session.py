@@ -92,6 +92,23 @@ class ShopSessionTests(SimpleTestCase):
         self.assertEqual(current_token(self.session), "tok")
         self.assertEqual(current_user(self.session), {"username": "alice", "full_name": "Alice Reyes"})
 
+    def test_refresh_user_with_an_equal_record_does_not_mark_the_session_modified(self):
+        # CR-2: any assignment resends the signed cookie, which can carry a stale cart over another tab's.
+        sign_in(self.session, "tok", {"username": "alice", "full_name": "Alice Reyes"})
+        self.session.modified = False
+
+        refresh_user(self.session, {"username": "alice", "full_name": "Alice Reyes"})
+
+        self.assertFalse(self.session.modified)
+
+    def test_refresh_user_with_a_changed_record_marks_the_session_modified(self):
+        sign_in(self.session, "tok", {"username": "alice", "full_name": ""})
+        self.session.modified = False
+
+        refresh_user(self.session, {"username": "alice", "full_name": "Alice Reyes"})
+
+        self.assertTrue(self.session.modified)
+
     def test_refresh_user_without_a_token_leaves_no_user(self):
         refresh_user(self.session, {"username": "alice"})
 
