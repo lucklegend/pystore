@@ -168,7 +168,7 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "store.pagination.StandardPagination",
     "PAGE_SIZE": 12,
-    "DEFAULT_THROTTLE_RATES": {"sso": "30/min", "addresses": "30/min"},
+    "DEFAULT_THROTTLE_RATES": {"sso": "30/min", "addresses": "30/min", "account": "30/min"},
     # Trusted proxies in front of shop-api. With 0, throttles key on REMOTE_ADDR and ignore
     # X-Forwarded-For, which any client can set. Behind N proxies that append to it, set N.
     "NUM_PROXIES": int(os.environ.get("DJANGO_NUM_PROXIES", "0")),

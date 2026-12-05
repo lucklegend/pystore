@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from accounts.models import HandoffCode, LoginSession
+from accounts.names import set_full_name
 from accounts.services import (
     SESSION_EPOCH_KEY,
     is_cms_eligible,
@@ -256,6 +257,104 @@ class ModeratorsSyncTests(TestCase):
         user.save()
 
         self.assertTrue(self.is_moderator(user))
+
+    def test_name_change_ignores_an_unsaved_staff_flag(self):
+        user = make_user()
+        user.is_staff = True  # in memory only, as a stale or unsaved instance holds it
+
+        set_full_name(user, "Ana Reyes")
+
+        self.assertFalse(self.is_moderator(user))
+
+    def test_partial_save_that_writes_the_staff_flag_syncs(self):
+        user = make_user()
+
+        user.is_staff = True
+        user.save(update_fields=["is_staff"])
+
+        self.assertTrue(self.is_moderator(user))
+
+    def test_full_save_resyncs_even_when_the_flags_did_not_change(self):
+        user = make_user(is_staff=True)
+        user.groups.remove(self.moderators)
+
+        user.save()
+
+        self.assertTrue(self.is_moderator(user))
+
+    def test_adding_a_customer_to_moderators_is_undone(self):
+        customer = make_user()
+
+        customer.groups.add(self.moderators)
+
+        self.assertFalse(self.is_moderator(customer))
+
+    def test_setting_groups_on_a_customer_keeps_editors_and_drops_moderators(self):
+        editors = Group.objects.get(name="Editors")
+        customer = make_user()
+
+        customer.groups.set([self.moderators, editors])
+
+        self.assertEqual(set(customer.groups.values_list("name", flat=True)), {"Editors"})
+
+    def test_adding_users_from_the_group_side_drops_only_the_non_staff(self):
+        customer, staff = make_user(), make_user(is_staff=True)
+
+        self.moderators.user_set.add(customer, staff)
+
+        self.assertFalse(self.is_moderator(customer))
+        self.assertTrue(self.is_moderator(staff))
+
+    def test_setting_users_from_the_group_side_drops_the_customer(self):
+        customer = make_user()
+
+        self.moderators.user_set.set([customer])
+
+        self.assertFalse(self.is_moderator(customer))
+
+    def test_adding_another_group_does_not_restore_a_hand_removal(self):
+        editors = Group.objects.get(name="Editors")
+        staff = make_user(is_staff=True)
+        staff.groups.remove(self.moderators)
+
+        staff.groups.add(editors)
+
+        self.assertFalse(self.is_moderator(staff))
+
+    def test_the_database_flag_decides_not_the_instance(self):
+        customer = make_user()
+        customer.is_staff = True  # in memory only
+
+        customer.groups.add(self.moderators)
+
+        self.assertFalse(self.is_moderator(customer))
+
+    def test_non_staff_superuser_is_dropped_and_staff_superuser_is_kept(self):
+        non_staff = make_superuser("root", is_staff=False)
+        staff = make_superuser("boss")
+
+        non_staff.groups.add(self.moderators)
+        staff.groups.add(self.moderators)
+
+        self.assertFalse(self.is_moderator(non_staff))
+        self.assertTrue(self.is_moderator(staff))
+
+    def test_login_does_not_restore_a_hand_removal(self):
+        staff = make_user(is_staff=True)
+        staff.groups.remove(self.moderators)
+
+        self.client.force_login(staff)
+
+        self.assertFalse(self.is_moderator(staff))
+
+    def test_group_writes_work_without_the_moderators_group(self):
+        editors = Group.objects.get(name="Editors")
+        user = make_user()
+        self.moderators.delete()
+
+        user.groups.add(editors)
+
+        self.assertTrue(user.groups.filter(pk=editors.pk).exists())
 
 
 class CmsModeratorsMigrationTests(TestCase):

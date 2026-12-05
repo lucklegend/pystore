@@ -24,6 +24,8 @@ There is no `migrate` step. Run both servers: if the storefront is down, signing
 
 Accounts live in shop-api only. A login is stored in the session as the API token. Staff see "Manage" and "CMS" links in the nav. Signing in or out on either host is picked up by the other. See [the root README](../README.md#one-account) for the full behaviour.
 
+The account page at `/account/` shows the username and email and lets a shopper add or change their name, which pre-fills the recipient on their first address. Registration asks for the name too, so deploy shop-web and shop-api together: this storefront needs the shop-api that accepts `full_name`, and an older storefront can't register anyone against it.
+
 The routes under `/account/sso/` (`begin`, `authorize`, `callback`, `logout`) are the storefront half of that. Codes are redeemed server to server with `SSO_CLIENT_SECRET`, so `SHOP_API_URL` must be HTTPS or a private network in production.
 
 Published CMS changes appear on the storefront within a minute (`CMS_CACHE_SECONDS`). If shop-api is down, `/` and `/about/` show the "Shop temporarily unavailable" page, like every `/shop/` page.
@@ -39,7 +41,7 @@ A logged-in shopper keeps an address book (Home, Office or Other with their own 
 - `storefront/sso.py` and `storefront/views/sso.py`: the SSO handshake.
 - `storefront/middleware.py`: attaches `request.shop_api` and `request.shop_user`, and turns unhandled API errors into a login redirect (401), a 404, or an error page.
 - `storefront/cart.py`: the session cart (product id → quantity). Prices are always re-read from the API.
-- `storefront/views/`: `auth.py`, `shop.py` (catalogue, cart, inline add of a delivery address, checkout, orders), `addresses.py` (the address book at `/account/addresses/`), `manage.py` (staff product CRUD), `sso.py`.
+- `storefront/views/`: `account.py` (the account page at `/account/`), `auth.py`, `shop.py` (catalogue, cart, inline add of a delivery address, checkout, orders), `addresses.py` (the address book at `/account/addresses/`), `manage.py` (staff product CRUD), `sso.py`.
 - `storefront/countries.py`: the country dropdown choices. They come from shop-api's `GET /api/countries/`, cached for a day, so shop-web does not install `django-countries`. Only shop-api does, and it is the one place that list and its validation live.
 
 ## Configuration

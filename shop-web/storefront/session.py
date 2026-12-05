@@ -22,6 +22,15 @@ def sign_in(session: SessionBase, token: str, user: dict) -> None:
     session[USER_KEY] = user
 
 
+def refresh_user(session: SessionBase, user: dict) -> None:
+    # Only a live login is refreshed, so a signed-out session is not given a user.
+    # The login itself is unchanged, so the key is not cycled. An equal record is not
+    # written: any assignment marks the signed cookie for resending, and a stale copy of
+    # the cart in it can overwrite an add-to-cart made in another tab.
+    if TOKEN_KEY in session and session.get(USER_KEY) != user:
+        session[USER_KEY] = user
+
+
 def sign_out(session: SessionBase) -> None:
     # The cart goes with the login, so the next person at this browser starts empty.
     # Other session keys are left alone.

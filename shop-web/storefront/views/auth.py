@@ -41,7 +41,7 @@ def register_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
-            result = request.shop_api.register(data["username"], data["email"], data["password"])
+            result = request.shop_api.register(data["username"], data["email"], data["password"], data["full_name"])
         except ApiError as error:
             if error.status != 400:
                 raise

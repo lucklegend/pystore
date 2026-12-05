@@ -35,6 +35,10 @@ class ApiError(Exception):
     def message(self) -> str:
         return " ".join(flatten_errors(self.data)) or f"Request failed ({self.status})."
 
+    @property
+    def is_throttled(self) -> bool:
+        return self.status == 429
+
     def field_errors(self) -> dict[str, list[str]]:
         if not isinstance(self.data, dict):
             return {}
@@ -101,9 +105,11 @@ class ShopApi:
     def login(self, username: str, password: str) -> dict:
         return self._request("POST", "auth/login/", json={"username": username, "password": password})
 
-    def register(self, username: str, email: str, password: str) -> dict:
+    def register(self, username: str, email: str, password: str, full_name: str) -> dict:
         return self._request(
-            "POST", "auth/register/", json={"username": username, "email": email, "password": password}
+            "POST",
+            "auth/register/",
+            json={"username": username, "email": email, "password": password, "full_name": full_name},
         )
 
     def logout(self) -> None:
@@ -111,6 +117,9 @@ class ShopApi:
 
     def me(self) -> dict:
         return self._request("GET", "auth/me/")
+
+    def update_me(self, full_name: str) -> dict:
+        return self._request("PATCH", "auth/me/", json={"full_name": full_name})
 
     def create_handoff(self, state: str) -> dict:
         return self._request("POST", "auth/handoff/", json={"state": state})

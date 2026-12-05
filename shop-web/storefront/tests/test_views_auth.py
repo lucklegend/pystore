@@ -70,17 +70,39 @@ class LoginViewTests(StorefrontTestCase):
 
 class RegisterViewTests(StorefrontTestCase):
     def data(self, **overrides) -> dict:
-        return {"username": "alice", "email": "alice@example.com", "password": USER_PASSWORD,
-                "password_confirm": USER_PASSWORD, **overrides}
+        return {"full_name": "Alice Reyes", "username": "alice", "email": "alice@example.com",
+                "password": USER_PASSWORD, "password_confirm": USER_PASSWORD, **overrides}
 
     def test_success_signs_in(self):
         self.api.register.return_value = {"token": "tok", "user": CUSTOMER}
 
         response = self.client.post(REGISTER, self.data())
 
-        self.api.register.assert_called_once_with("alice", "alice@example.com", USER_PASSWORD)
+        self.api.register.assert_called_once_with("alice", "alice@example.com", USER_PASSWORD, "Alice Reyes")
         self.assertRedirects(response, "/shop/", fetch_redirect_response=False)
         self.assertEqual(self.client.session[USER_KEY], CUSTOMER)
+
+    def test_session_user_carries_the_full_name_the_api_returned(self):
+        user = {**CUSTOMER, "full_name": "Alice M. Reyes"}
+        self.api.register.return_value = {"token": "tok", "user": user}
+
+        self.client.post(REGISTER, self.data())
+
+        self.assertEqual(self.client.session[USER_KEY]["full_name"], "Alice M. Reyes")
+
+    def test_missing_name_does_not_call_the_api(self):
+        response = self.client.post(REGISTER, self.data(full_name=""))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("full_name", response.context["form"].errors)
+        self.api.register.assert_not_called()
+
+    def test_api_full_name_error_lands_on_the_field(self):
+        self.api.register.side_effect = ApiError(400, {"full_name": ["Enter a name."]})
+
+        response = self.client.post(REGISTER, self.data())
+
+        self.assertEqual(response.context["form"].errors["full_name"], ["Enter a name."])
 
     def test_api_validation_errors_land_on_the_form(self):
         self.api.register.side_effect = ApiError(
