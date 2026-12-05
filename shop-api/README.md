@@ -50,6 +50,8 @@ Authenticate with the header `Authorization: Token <key>`. The API takes no cook
 
 A name is stored as first and last name on `auth_user`, split at the first space (`"Mary Jane Smith"` is `Mary` and `Jane Smith`), so Wagtail and `/admin/` show it. A single-word name leaves the last name blank, and Wagtail's user forms require one when you edit that user in the CMS. Registration now requires `full_name`, so deploy shop-api and shop-web together: an older shop-web can't register anyone against this API.
 
+Only staff can be in Wagtail's Moderators group. Migration `accounts.0004_drop_non_staff_moderators` removes the group from every user with `is_staff=False`, superusers included, and adding a non-staff user to the group (in `/admin/`, the CMS or code) is undone on save. Reversing the migration does not restore the removed memberships, and nothing records which ones it removed. Before you deploy, list who will lose the group with `Group.objects.get(name="Moderators").user_set.filter(is_staff=False)`.
+
 Customers only see active products. Staff see inactive ones too.
 
 **Delivery addresses.** Writable fields: `label` (`home`, `office` or `other`), `custom_label` (up to 50 characters, kept only with `other`), `is_default`, `recipient_name`, `phone`, `line1`, `line2`, `city`, `region`, `postcode`, `country` (alpha-2 code). Responses add `id`, `label_display`, `country_display`, `created_at` and `updated_at`.
