@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import unicodedata
 from decimal import Decimal
 
 from django import forms
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 
 from .api import ApiError
@@ -14,6 +16,7 @@ MAX_ADDRESSES = 20
 # A mirror of the API's limit on a full name, so the form can say so before a request.
 # shop-api enforces it, and its 400 stays the backstop.
 FULL_NAME_MAX_LENGTH = 100
+FULL_NAME_BLANK_MESSAGE = "Enter your name."
 
 
 def apply_api_errors(form: forms.Form, error: ApiError) -> None:
@@ -31,12 +34,22 @@ class LoginForm(forms.Form):
     password = forms.CharField(widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
 
 
+def validate_name_is_visible(value: str) -> None:
+    """Reject a name with nothing a reader can see, such as one made only of zero-width characters.
+
+    Mirrors the API's rule: whitespace and Unicode format characters (category Cf) are not visible.
+    """
+    if not any(not char.isspace() and unicodedata.category(char) != "Cf" for char in value):
+        raise ValidationError(FULL_NAME_BLANK_MESSAGE, code="required")
+
+
 def full_name_field() -> forms.CharField:
     return forms.CharField(
         label="Full name",
         max_length=FULL_NAME_MAX_LENGTH,
+        validators=[validate_name_is_visible],
         error_messages={
-            "required": "Enter your name.",
+            "required": FULL_NAME_BLANK_MESSAGE,
             "max_length": f"Keep your name to {FULL_NAME_MAX_LENGTH} characters or fewer.",
             "null_characters_not_allowed": (
                 "Your name has a hidden character we can't accept. Try typing it instead of pasting it."

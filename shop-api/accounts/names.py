@@ -29,6 +29,14 @@ def is_whitespace(char: str) -> bool:
     return char in WHITESPACE_CONTROLS or unicodedata.category(char) in {"Zs", "Zl", "Zp"}
 
 
+def is_visible(char: str) -> bool:
+    """A character a reader can see: not whitespace and not a Unicode format character (category Cf).
+
+    Format characters (zero-width space, joiners, word joiner, BOM, bidi marks) draw nothing on their own.
+    """
+    return not is_whitespace(char) and unicodedata.category(char) != "Cf"
+
+
 def is_hidden(char: str) -> bool:
     """Control characters, lone surrogates (which the database can't encode) and bidi controls."""
     return unicodedata.category(char) in {"Cc", "Cs"} or char in BIDI_CONTROLS
@@ -42,7 +50,7 @@ def collapse_whitespace(value: str) -> str:
 def clean_full_name(value: str) -> str:
     """Return `value` tidied, or raise ValidationError if it is blank, too long or holds a hidden character."""
     cleaned = collapse_whitespace(value)
-    if not cleaned:
+    if not any(is_visible(char) for char in cleaned):
         raise ValidationError(BLANK_MESSAGE, code="blank")
     if len(cleaned) > FULL_NAME_MAX_LENGTH:
         raise ValidationError(TOO_LONG_MESSAGE, code="max_length")
