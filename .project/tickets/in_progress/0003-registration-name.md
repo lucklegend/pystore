@@ -19,3 +19,9 @@ hold no name, so that pre-fill is usually empty.
 - One full-name field, or first and last name?
 - Required at registration, or optional with a prompt later?
 - Can existing users add or edit their name from an account page?
+
+## Decisions (2026-12-02, before planning)
+
+- One full-name field, not first and last name.
+- Required at registration.
+- Existing users can add or edit their name on an account page.

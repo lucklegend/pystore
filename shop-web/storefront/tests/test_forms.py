@@ -5,6 +5,8 @@ from config.fixture_secrets import USER_PASSWORD, WRONG_PASSWORD
 
 from storefront.api import ApiError
 from storefront.forms import (
+    FULL_NAME_MAX_LENGTH,
+    AccountForm,
     AddressForm,
     AddToCartForm,
     LoginForm,
@@ -26,8 +28,25 @@ def product_data(**overrides) -> dict:
 
 class RegisterFormTests(SimpleTestCase):
     def data(self, **overrides) -> dict:
-        return {"username": "alice", "email": "alice@example.com", "password": USER_PASSWORD,
-                "password_confirm": USER_PASSWORD, **overrides}
+        return {"full_name": "Alice Reyes", "username": "alice", "email": "alice@example.com",
+                "password": USER_PASSWORD, "password_confirm": USER_PASSWORD, **overrides}
+
+    def test_full_name_is_the_first_field(self):
+        self.assertEqual(next(iter(RegisterForm().fields)), "full_name")
+
+    def test_missing_name_is_invalid(self):
+        data = self.data()
+        del data["full_name"]
+        form = RegisterForm(data)
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
+    def test_name_over_the_limit_is_invalid(self):
+        form = RegisterForm(self.data(full_name="a" * (FULL_NAME_MAX_LENGTH + 1)))
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors["full_name"], ["Keep your name to 100 characters or fewer."])
 
     def test_valid_when_passwords_match(self):
         self.assertTrue(RegisterForm(self.data()).is_valid())
@@ -43,6 +62,55 @@ class RegisterFormTests(SimpleTestCase):
 
         self.assertFalse(form.is_valid())
         self.assertIn("email", form.errors)
+
+
+class AccountFormTests(SimpleTestCase):
+    def test_has_only_the_full_name_field(self):
+        self.assertEqual(list(AccountForm().fields), ["full_name"])
+
+    def test_accepts_a_name_up_to_the_limit(self):
+        for name in ("Ana Reyes", "李小龍", "a" * FULL_NAME_MAX_LENGTH):
+            with self.subTest(name=name):
+                form = AccountForm({"full_name": name})
+
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertEqual(form.cleaned_data["full_name"], name)
+
+    def test_blank_and_whitespace_only_names_are_invalid(self):
+        for name in ("", "   "):
+            with self.subTest(name=name):
+                form = AccountForm({"full_name": name})
+
+                self.assertFalse(form.is_valid())
+                self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
+    def test_name_over_the_limit_is_invalid(self):
+        form = AccountForm({"full_name": "a" * (FULL_NAME_MAX_LENGTH + 1)})
+
+        self.assertEqual(form.errors["full_name"], ["Keep your name to 100 characters or fewer."])
+
+    def test_null_character_gets_the_hidden_character_message(self):
+        form = AccountForm({"full_name": "Ana\x00 Reyes"})
+
+        self.assertEqual(
+            form.errors["full_name"],
+            ["Your name has a hidden character we can't accept. Try typing it instead of pasting it."],
+        )
+
+    def test_input_is_a_name_field_for_browsers_and_any_direction(self):
+        html = str(AccountForm()["full_name"])
+
+        self.assertIn('autocomplete="name"', html)
+        self.assertIn('dir="auto"', html)
+        self.assertIn('maxlength="100"', html)
+
+    def test_api_errors_land_on_the_field(self):
+        form = AccountForm({"full_name": "Ana Reyes"})
+        form.is_valid()
+
+        apply_api_errors(form, ApiError(400, {"full_name": ["Nope."]}))
+
+        self.assertEqual(form.errors["full_name"], ["Nope."])
 
 
 class ProductFormTests(SimpleTestCase):

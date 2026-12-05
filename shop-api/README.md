@@ -28,10 +28,11 @@ Authenticate with the header `Authorization: Token <key>`. The API takes no cook
 
 | Method | Path | Who | Notes |
 |---|---|---|---|
-| POST | `/api/auth/register/` | anyone | `{username, email, password}` → `{token, user}` |
+| POST | `/api/auth/register/` | anyone | `{username, email, password, full_name}` → `{token, user}`. `full_name` is required, up to 100 characters |
 | POST | `/api/auth/login/` | anyone | `{username, password}` → `{token, user}` |
 | POST | `/api/auth/logout/` | logged in | signs the user out everywhere: deletes the token and ends the user's CMS and `/admin/` sessions |
 | GET | `/api/auth/me/` | logged in | current user |
+| PATCH | `/api/auth/me/` | logged in | `{full_name}` → current user. `full_name` is required and can't be blank, so a name can't be cleared. Any other key is ignored. Throttled (`account`, 30/min, writes only) |
 | POST | `/api/auth/handoff/` | logged in (token) | `{state}` → `201 {code, expires_in}`. Mints a one-time code for the CMS. 403 unless the user is CMS-eligible |
 | POST | `/api/auth/handoff/redeem/` | the storefront | `{code, state}` plus header `X-SSO-Client-Secret` → login shape. Throttled. One generic 400 for every bad code |
 | GET | `/api/cms/pages/resolve/` | anyone | a page or redirect payload for the storefront to render |
@@ -46,6 +47,10 @@ Authenticate with the header `Authorization: Token <key>`. The API takes no cook
 | GET | `/api/orders/` | logged in | your own orders; staff see all. Each carries `shipping_address`, or `null` on orders from before addresses |
 | POST | `/api/orders/` | logged in | `{items: [{product, quantity}], delivery_address: <id>}`; checks and reserves stock. A missing address or one that isn't yours is 400 `{delivery_address: ["Choose one of your delivery addresses."]}` |
 | POST | `/api/orders/<id>/cancel/` | owner or staff | pending orders only; stock is returned |
+
+A name is stored as first and last name on `auth_user`, split at the first space (`"Mary Jane Smith"` is `Mary` and `Jane Smith`), so Wagtail and `/admin/` show it. A single-word name leaves the last name blank, and Wagtail's user forms require one when you edit that user in the CMS. Registration now requires `full_name`, so deploy shop-api and shop-web together: an older shop-web can't register anyone against this API.
+
+Only staff can be in Wagtail's Moderators group. Migration `accounts.0004_drop_non_staff_moderators` removes the group from every user with `is_staff=False`, superusers included, and adding a non-staff user to the group (in `/admin/`, the CMS or code) is undone on save. Reversing the migration does not restore the removed memberships, and nothing records which ones it removed. Before you deploy, list who will lose the group with `Group.objects.get(name="Moderators").user_set.filter(is_staff=False)`.
 
 Customers only see active products. Staff see inactive ones too.
 

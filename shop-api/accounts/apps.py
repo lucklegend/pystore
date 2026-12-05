@@ -7,8 +7,9 @@ class AccountsConfig(AppConfig):
     name = "accounts"
 
     def ready(self) -> None:
+        from django.contrib.auth import get_user_model
         from django.contrib.auth.signals import user_logged_in, user_logged_out
-        from django.db.models.signals import post_save
+        from django.db.models.signals import m2m_changed, post_save
 
         from . import signals
 
@@ -16,4 +17,9 @@ class AccountsConfig(AppConfig):
         user_logged_out.connect(signals.forget_login_session, dispatch_uid="accounts.forget_login_session")
         post_save.connect(
             signals.sync_moderators, sender=settings.AUTH_USER_MODEL, dispatch_uid="accounts.sync_moderators"
+        )
+        m2m_changed.connect(
+            signals.drop_moderators_without_staff,
+            sender=get_user_model().groups.through,
+            dispatch_uid="accounts.drop_moderators_without_staff",
         )

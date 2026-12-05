@@ -2,7 +2,7 @@ from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.test import SimpleTestCase
 
 from storefront.cart import CART_KEY, MAX_QUANTITY, Cart
-from storefront.session import current_token, current_user, sign_in, sign_out
+from storefront.session import current_token, current_user, refresh_user, sign_in, sign_out
 
 
 class CartTests(SimpleTestCase):
@@ -83,6 +83,19 @@ class ShopSessionTests(SimpleTestCase):
 
         self.assertEqual(current_token(self.session), "tok")
         self.assertEqual(current_user(self.session), {"username": "alice"})
+
+    def test_refresh_user_replaces_the_user_and_keeps_the_token(self):
+        sign_in(self.session, "tok", {"username": "alice", "full_name": ""})
+
+        refresh_user(self.session, {"username": "alice", "full_name": "Alice Reyes"})
+
+        self.assertEqual(current_token(self.session), "tok")
+        self.assertEqual(current_user(self.session), {"username": "alice", "full_name": "Alice Reyes"})
+
+    def test_refresh_user_without_a_token_leaves_no_user(self):
+        refresh_user(self.session, {"username": "alice"})
+
+        self.assertIsNone(current_user(self.session))
 
     def test_sign_out_removes_only_shop_keys(self):
         sign_in(self.session, "tok", {"username": "alice"})

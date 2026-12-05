@@ -46,6 +46,12 @@ class ApiErrorTests(SimpleTestCase):
     def test_message_falls_back_to_status(self):
         self.assertEqual(ApiError(500, None).message, "Request failed (500).")
 
+    def test_is_throttled_only_for_429(self):
+        self.assertTrue(ApiError(429, {"detail": "Request was throttled."}).is_throttled)
+        for status in (400, 401, 503):
+            with self.subTest(status=status):
+                self.assertFalse(ApiError(status, None).is_throttled)
+
     def test_splits_field_and_general_errors(self):
         error = ApiError(400, {"email": ["Taken."], "detail": "Nope.", "non_field_errors": ["Bad."]})
 
@@ -95,6 +101,15 @@ class ShopApiRequestTests(SimpleTestCase):
                 self.assertEqual(caught.exception.status, status)
                 self.assertEqual(caught.exception.data, {"detail": "Nope."})
 
+    def test_throttled_response_is_reported_as_throttled(self):
+        self.http.request.return_value = FakeResponse(429, {"detail": "Request was throttled."})
+
+        with self.assertRaises(ApiError) as caught:
+            self.make_api(token="abc").update_me("Ana Reyes")
+
+        self.assertEqual(caught.exception.status, 429)
+        self.assertTrue(caught.exception.is_throttled)
+
     def test_non_json_error_body_becomes_detail(self):
         self.http.request.return_value = FakeResponse(502, text="<html>" + "x" * 300)
 
@@ -135,14 +150,15 @@ class ShopApiEndpointTests(SimpleTestCase):
                 {"username": "u", "password": USER_PASSWORD},
             ),
             (
-                lambda: self.api.register("u", "e@x.com", USER_PASSWORD),
+                lambda: self.api.register("u", "e@x.com", USER_PASSWORD, "Ana Reyes"),
                 "POST",
                 "auth/register/",
                 None,
-                {"username": "u", "email": "e@x.com", "password": USER_PASSWORD},
+                {"username": "u", "email": "e@x.com", "password": USER_PASSWORD, "full_name": "Ana Reyes"},
             ),
             (self.api.logout, "POST", "auth/logout/", None, None),
             (self.api.me, "GET", "auth/me/", None, None),
+            (lambda: self.api.update_me("Ana Reyes"), "PATCH", "auth/me/", None, {"full_name": "Ana Reyes"}),
             (lambda: self.api.create_handoff("st"), "POST", "auth/handoff/", None, {"state": "st"}),
             (
                 lambda: self.api.redeem_handoff("cd", "st", "secret"),

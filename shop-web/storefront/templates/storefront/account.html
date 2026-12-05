@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Your account · Offsure Shop{% endblock %}
+{% block content %}
+  <section class="card form-card">
+    <h1>Your account</h1>
+    <dl class="account-details">
+      <dt>Username</dt>
+      <dd>{{ account.username }}</dd>
+      <dt>Email</dt>
+      <dd>{{ account.email }}</dd>
+    </dl>
+    <p class="muted small">You can't change your username or email here.</p>
+    {% if not account.full_name %}<p class="muted">You haven't added your name yet.</p>{% endif %}
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% include "storefront/_form_fields.html" %}
+      <div class="form-actions">
+        <button class="button" type="submit">Save name</button>
+      </div>
+    </form>
+  </section>
+{% endblock %}
