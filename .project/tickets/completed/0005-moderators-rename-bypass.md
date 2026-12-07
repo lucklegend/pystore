@@ -63,3 +63,39 @@ membership is still dropped.
 ## Depends on
 
 0004 (`feature-admin-demotion-moderators`), which adds the receiver this has to protect as well.
+
+## Delivered (2026-12-07)
+
+Branch `feature-moderators-rename-guard`, commit `d8d69f8` plus the merge-gate tests. Stacked on PR #6's branch, so the
+PR goes to `main` after #6 merges.
+
+**Behaviour.** The group stored as `Moderators` can't be renamed. A `pre_save` receiver on `auth.Group`
+(`keep_moderators_name`) refuses any save that would change that row's stored name, with
+`ValidationError(code="moderators_rename")`. That covers ORM saves, `update_fields`, an explicit pk and `raw` fixture
+loads. The Wagtail and `/admin/` group forms run the same rule (`refuse_moderators_rename`) in `clean_name`, so an
+administrator sees "The Moderators group can't be renamed. Staff get their CMS access through this group by its name."
+under Name, not a 500. Renaming other groups, editing Moderators' permissions and deleting Moderators work as before.
+No migration.
+
+**Files.** `accounts/signals.py` and `accounts/apps.py` hold the rule and the receiver. `accounts/cms_groups.py`,
+`accounts/wagtail_users.py` and `config/settings.py` (`"wagtail.users"` → `"accounts.wagtail_users.ShopWagtailUsersConfig"`)
+hold the Wagtail form. `accounts/admin.py` holds the `/admin/` form. The README has the deploy checks. Tests are in
+`accounts/test_moderators_group.py`, `test_cms_groups.py` and `test_admin_groups.py`.
+
+**Decisions the diff doesn't explain.**
+- The guard is keyed on the *stored* name, not the instance, because `Group(pk=<moderators>, name="X").save()` looks
+  like an add but updates Moderators.
+- It enforces on `raw`, because a fixture rename is the same bypass.
+- Refusing the rename outright also closes a worse variant the plan found: rename Moderators away, create an empty
+  `Moderators`, and keep the restricted group out of the guard's sight.
+- Deletes stay allowed. A delete drops the view-restriction links, so it takes access away and grants none.
+- The Wagtail app config lives in its own module. A second `AppConfig` in `accounts/apps.py` would make Django fall
+  back to a bare config for `accounts` and silently disconnect every accounts signal. `test_accounts_keeps_its_own_app_config` guards this.
+- `/admin/` keeps Django's `GroupAdmin` and passes the form as a registration option.
+- Finding the group by an immutable id was rejected. It needed a migration and still seeded by name.
+
+**Accepted gaps.** `QuerySet.update`, `bulk_update` and raw SQL skip `pre_save`. None is reachable from either admin
+or the API. The guard only protects a group still named `Moderators` at deploy: run the README's two deploy checks.
+
+**Stages.** Implemented S1–S5. Works-check WORKS. Step-scoped security review of S1, S3 and S4: CLEARED WITH NOTES,
+no findings. Merge gate PASS, 436 tests. Code review was not run.

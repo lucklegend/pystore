@@ -1,5 +1,5 @@
 """The /admin/ group page: renaming Moderators shows a field error and saves nothing; other groups still rename."""
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.test import TestCase
 from django.urls import reverse
 from django.utils.html import escape
@@ -38,3 +38,31 @@ class AdminGroupTests(TestCase):
 
     def test_the_changelist_still_renders(self):
         self.assertEqual(self.client.get(reverse("admin:auth_group_changelist")).status_code, 200)
+
+    def test_the_rename_attack_ends_with_the_customer_outside_moderators(self):
+        customer = make_user()
+
+        self.assertEqual(self.post_rename(self.moderators, "Moderators.").status_code, 200)
+        customer.groups.add(Group.objects.get(pk=self.moderators.pk))
+
+        self.assertEqual(Group.objects.filter(name="Moderators.").count(), 0)
+        self.assertFalse(customer.groups.filter(pk=self.moderators.pk).exists())
+
+    def test_moderators_permissions_can_be_edited_with_the_name_unchanged(self):
+        permission = Permission.objects.get(codename="view_group")
+
+        response = self.client.post(
+            reverse("admin:auth_group_change", args=[self.moderators.pk]),
+            {"name": MODERATORS_GROUP, "permissions": [permission.pk]},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.moderators.refresh_from_db()
+        self.assertEqual(self.moderators.name, MODERATORS_GROUP)
+        self.assertIn(permission, self.moderators.permissions.all())
+
+    def test_moderators_can_be_deleted(self):
+        response = self.client.post(reverse("admin:auth_group_delete", args=[self.moderators.pk]), {"post": "yes"})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Group.objects.filter(name=MODERATORS_GROUP).exists())
