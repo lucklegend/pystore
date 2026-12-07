@@ -2,7 +2,7 @@ from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.test import SimpleTestCase
 
 from storefront.cart import CART_KEY, MAX_QUANTITY, Cart
-from storefront.session import current_token, current_user, sign_in, sign_out
+from storefront.session import current_token, current_user, refresh_user, sign_in, sign_out
 
 
 class CartTests(SimpleTestCase):
@@ -83,6 +83,36 @@ class ShopSessionTests(SimpleTestCase):
 
         self.assertEqual(current_token(self.session), "tok")
         self.assertEqual(current_user(self.session), {"username": "alice"})
+
+    def test_refresh_user_replaces_the_user_and_keeps_the_token(self):
+        sign_in(self.session, "tok", {"username": "alice", "full_name": ""})
+
+        refresh_user(self.session, {"username": "alice", "full_name": "Alice Reyes"})
+
+        self.assertEqual(current_token(self.session), "tok")
+        self.assertEqual(current_user(self.session), {"username": "alice", "full_name": "Alice Reyes"})
+
+    def test_refresh_user_with_an_equal_record_does_not_mark_the_session_modified(self):
+        # CR-2: any assignment resends the signed cookie, which can carry a stale cart over another tab's.
+        sign_in(self.session, "tok", {"username": "alice", "full_name": "Alice Reyes"})
+        self.session.modified = False
+
+        refresh_user(self.session, {"username": "alice", "full_name": "Alice Reyes"})
+
+        self.assertFalse(self.session.modified)
+
+    def test_refresh_user_with_a_changed_record_marks_the_session_modified(self):
+        sign_in(self.session, "tok", {"username": "alice", "full_name": ""})
+        self.session.modified = False
+
+        refresh_user(self.session, {"username": "alice", "full_name": "Alice Reyes"})
+
+        self.assertTrue(self.session.modified)
+
+    def test_refresh_user_without_a_token_leaves_no_user(self):
+        refresh_user(self.session, {"username": "alice"})
+
+        self.assertIsNone(current_user(self.session))
 
     def test_sign_out_removes_only_shop_keys(self):
         sign_in(self.session, "tok", {"username": "alice"})

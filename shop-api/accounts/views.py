@@ -8,11 +8,18 @@ from rest_framework.authtoken.serializers import AuthTokenSerializer
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import HandoffCode
-from .serializers import HandoffRedeemSerializer, HandoffRequestSerializer, RegisterSerializer, UserSerializer
+from .names import set_full_name
+from .serializers import (
+    HandoffRedeemSerializer,
+    HandoffRequestSerializer,
+    ProfileUpdateSerializer,
+    RegisterSerializer,
+    UserSerializer,
+)
 from .services import mint_code, redeem_code, sign_out_everywhere
 
 # One message for every unusable code, so a caller cannot tell unknown, expired, used and mismatched apart.
@@ -114,7 +121,23 @@ class HandoffRedeemView(APIView):
 
 
 class MeView(APIView):
+    """The token's own user. PATCH changes only the name; it takes no id, so it reaches no one else."""
+
     permission_classes = [permissions.IsAuthenticated]
+    # Per user, on writes only: shop-web reads /me/ on every account page view.
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "account"
+
+    def get_throttles(self) -> list[BaseThrottle]:
+        if self.request.method in permissions.SAFE_METHODS:
+            return []
+        return super().get_throttles()
 
     def get(self, request: Request) -> Response:
+        return Response(UserSerializer(request.user).data)
+
+    def patch(self, request: Request) -> Response:
+        serializer = ProfileUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        set_full_name(request.user, serializer.validated_data["full_name"])
         return Response(UserSerializer(request.user).data)
