@@ -1,6 +1,7 @@
 """Signal handlers, connected in AccountsConfig.ready()."""
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AbstractUser, Group
+from django.core.exceptions import ValidationError
 from django.http import HttpRequest
 
 from .models import LoginSession
@@ -8,6 +9,10 @@ from .services import SESSION_EPOCH_KEY, sign_out_epoch
 
 # Wagtail's default group: CMS access plus add, change, publish and lock on pages.
 MODERATORS_GROUP = "Moderators"
+
+MODERATORS_RENAME_MESSAGE = (
+    "The Moderators group can't be renamed. Staff get their CMS access through this group by its name."
+)
 
 
 def record_login_session(sender, request: HttpRequest, user: AbstractUser, **kwargs) -> None:
@@ -64,3 +69,30 @@ def drop_moderators_without_staff(
     )
     if demoted:
         group.user_set.remove(*demoted)
+
+
+def refuse_moderators_rename(pk: int | None, name: str, using: str) -> None:
+    """Raise ValidationError if the group stored under `pk` is Moderators and `name` is anything else.
+
+    The stored name decides, not the instance: Group(pk=<Moderators' pk>, name="X").save() is an add in memory
+    but still an UPDATE of Moderators.
+    """
+    if pk is None:
+        return
+    stored = Group.objects.using(using).filter(pk=pk).values_list("name", flat=True).first()
+    if stored == MODERATORS_GROUP and name != MODERATORS_GROUP:
+        raise ValidationError(MODERATORS_RENAME_MESSAGE, code="moderators_rename")
+
+
+def keep_moderators_name(
+    sender, instance: Group, raw: bool, using: str, update_fields: frozenset[str] | None, **kwargs
+) -> None:
+    """Refuse renaming Moderators. sync_moderators and drop_moderators_without_staff find it by name (ticket 0005).
+
+    A renamed group switches both off, so a customer ticked into it stays; renaming it and creating an empty
+    Moderators would hide the restricted group for good. raw is not skipped: a fixture that renames it is the
+    same bypass.
+    """
+    if update_fields is not None and "name" not in update_fields:
+        return
+    refuse_moderators_rename(instance.pk, instance.name, using)

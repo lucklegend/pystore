@@ -8,8 +8,9 @@ class AccountsConfig(AppConfig):
 
     def ready(self) -> None:
         from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Group
         from django.contrib.auth.signals import user_logged_in, user_logged_out
-        from django.db.models.signals import m2m_changed, post_save
+        from django.db.models.signals import m2m_changed, post_save, pre_save
 
         from . import signals
 
@@ -23,3 +24,4 @@ class AccountsConfig(AppConfig):
             sender=get_user_model().groups.through,
             dispatch_uid="accounts.drop_moderators_without_staff",
         )
+        pre_save.connect(signals.keep_moderators_name, sender=Group, dispatch_uid="accounts.keep_moderators_name")
