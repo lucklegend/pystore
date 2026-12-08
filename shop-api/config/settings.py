@@ -61,7 +61,7 @@ INSTALLED_APPS = [
     "wagtail.contrib.redirects",
     "wagtail.embeds",
     "wagtail.sites",
-    "wagtail.users",
+    "accounts.wagtail_users.ShopWagtailUsersConfig",  # wagtail.users, with a group form that keeps Moderators' name
     "wagtail.snippets",
     "wagtail.documents",
     "wagtail.images",
