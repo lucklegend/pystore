@@ -5,6 +5,7 @@ from config.fixture_secrets import USER_PASSWORD, WRONG_PASSWORD
 
 from storefront.api import ApiError
 from storefront.forms import (
+    BLANK_CHARACTERS,
     FULL_NAME_MAX_LENGTH,
     AccountForm,
     AddressForm,
@@ -19,6 +20,12 @@ from storefront.forms import (
 
 COUNTRY_CHOICES = [("PH", "Philippines"), ("SG", "Singapore")]
 CATEGORIES = [{"id": 1, "name": "Tea"}, {"id": 2, "name": "Coffee"}]
+# The ticket's six, then one from each other range the old rule missed: Khmer vowel, Mongolian selector,
+# variation selectors 1-16 and 17-256, a reserved code point in two ranges, and the last reserved range.
+BLANK_LOOKING_LETTERS = (
+    "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u034f",
+    "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
+)
 
 
 def product_data(**overrides) -> dict:
@@ -99,6 +106,39 @@ class AccountFormTests(SimpleTestCase):
 
                 self.assertFalse(form.is_valid())
                 self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
+    def test_the_blank_set_matches_the_api(self):
+        # shop-api's test_names.py asserts the same count, which is the parity check between the apps.
+        self.assertEqual(len(BLANK_CHARACTERS), 4175)
+        self.assertIn("\u2800", BLANK_CHARACTERS)
+
+    def test_blank_looking_letters_alone_get_the_blank_message(self):
+        for name in (*BLANK_LOOKING_LETTERS, "\u115f\u1160", " \u3164 ", "\u3164 \u2800"):
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in name]):
+                form = AccountForm({"full_name": name})
+
+                self.assertFalse(form.is_valid())
+                self.assertEqual(form.errors["full_name"], ["Enter your name."])
+
+    def test_blank_looking_letters_inside_a_visible_name_are_accepted(self):
+        for char in BLANK_LOOKING_LETTERS:
+            name = f"Ana{char}Reyes"
+            with self.subTest(code=f"U+{ord(char):04X}"):
+                form = AccountForm({"full_name": name})
+
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertEqual(form.cleaned_data["full_name"], name)
+
+    def test_a_hangul_filler_is_not_whitespace(self):
+        form = AccountForm({"full_name": "Ana\u3164 Reyes"})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["full_name"], "Ana\u3164 Reyes")
+
+    def test_an_emoji_selector_after_a_visible_base_is_accepted(self):
+        form = AccountForm({"full_name": "\u2764\ufe0f Ana"})
+
+        self.assertTrue(form.is_valid(), form.errors)
 
     def test_a_joiner_between_letters_is_accepted(self):
         form = AccountForm({"full_name": "a‍b"})

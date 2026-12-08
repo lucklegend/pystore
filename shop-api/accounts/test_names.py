@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
 
 from accounts.names import (
+    BLANK_CHARACTERS,
     BLANK_MESSAGE,
     FULL_NAME_MAX_LENGTH,
     HIDDEN_CHARACTER_MESSAGE,
@@ -20,6 +21,13 @@ User = get_user_model()
 BIDI_CONTROLS = [*"‪‫‬‭‮", *"⁦⁧⁨⁩"]
 # Every C0 and C1 control except the five collapsed as whitespace.
 REJECTED_CONTROLS = [chr(code) for code in [*range(0x20), 0x7F, *range(0x80, 0xA0)] if chr(code) not in "\t\n\v\f\r"]
+# The ticket's six, then one from each other range the old rule (whitespace, Cc, Cf, Cs) let through as visible:
+# Khmer inherent vowel, Mongolian free variation selector, variation selector-16 and -17, and reserved
+# default-ignorables (U+2065, U+FFF0, U+E01F0).
+BLANK_LOOKING_LETTERS = [
+    "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u034f",
+    "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
+]
 
 NAMES = [
     "Cher",
@@ -69,6 +77,30 @@ class CleanFullNameTests(SimpleTestCase):
     def test_a_visible_letter_next_to_hidden_characters_is_not_blank(self):
         self.assert_rejected("a\x00", HIDDEN_CHARACTER_MESSAGE)
         self.assertEqual(clean_full_name("​Ana​"), "​Ana​")
+
+    def test_the_blank_set_is_unicode_default_ignorables_plus_braille_blank(self):
+        self.assertEqual(len(BLANK_CHARACTERS), 4175)
+        self.assertIn("\u2800", BLANK_CHARACTERS)
+
+    def test_blank_looking_letters_alone_get_the_blank_message(self):
+        cases = [*BLANK_LOOKING_LETTERS, "\u115f\u1160", " \u3164 ", "\u3164 \u2800"]
+        for value in cases:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in value]):
+                self.assert_rejected(value, BLANK_MESSAGE)
+
+    def test_every_blank_character_alone_is_blank(self):
+        for char in sorted(BLANK_CHARACTERS):
+            with self.assertRaises(ValidationError, msg=f"U+{ord(char):04X}") as caught:
+                clean_full_name(char)
+            self.assertEqual(caught.exception.messages, [BLANK_MESSAGE], f"U+{ord(char):04X}")
+
+    def test_blank_looking_letters_inside_a_visible_name_are_accepted(self):
+        for char in BLANK_LOOKING_LETTERS:
+            with self.subTest(code=f"U+{ord(char):04X}"):
+                self.assertEqual(clean_full_name(f"Ana{char}Reyes"), f"Ana{char}Reyes")
+        # U+3164 is not whitespace, so it stays put and the space after it is kept.
+        self.assertEqual(clean_full_name("Ana\u3164 Reyes"), "Ana\u3164 Reyes")
+        self.assertEqual(clean_full_name("\u2764\ufe0f Ana"), "\u2764\ufe0f Ana")
 
     def test_length_cap_counts_the_cleaned_name(self):
         self.assertEqual(clean_full_name("a" * FULL_NAME_MAX_LENGTH), "a" * FULL_NAME_MAX_LENGTH)

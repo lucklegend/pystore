@@ -90,6 +90,7 @@ class RegisterTests(APITestCase):
             "missing": (None, BLANK_MESSAGE),
             "blank": ("", BLANK_MESSAGE),
             "whitespace only": (" \t\n ", BLANK_MESSAGE),
+            "hangul filler only": ("\u3164", BLANK_MESSAGE),
             "too long": ("a" * 101, TOO_LONG_MESSAGE),
             "control character": ("Alice\x1bReyes", HIDDEN_CHARACTER_MESSAGE),
             "bidi override": ("Alice \u202eseyeR", HIDDEN_CHARACTER_MESSAGE),
@@ -416,6 +417,7 @@ class MeUpdateTests(APITestCase):
             "missing": ({}, BLANK_MESSAGE),
             "blank": ({"full_name": ""}, BLANK_MESSAGE),
             "whitespace only": ({"full_name": "   "}, BLANK_MESSAGE),
+            "hangul filler only": ({"full_name": "\u3164"}, BLANK_MESSAGE),
             "too long": ({"full_name": "a" * 101}, TOO_LONG_MESSAGE),
             "bidi isolate": ({"full_name": "Alice \u2067Reyes"}, HIDDEN_CHARACTER_MESSAGE),
         }
