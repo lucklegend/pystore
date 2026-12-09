@@ -103,6 +103,24 @@ class RegisterTests(APITestCase):
                 self.assertEqual(response.data["full_name"], [message])
         self.assertFalse(User.objects.exists())
 
+    def test_rejects_every_kind_of_blank_looking_name_and_creates_nothing(self):
+        # One from each group of the blank set: Hangul filler, braille blank, hieroglyph blank, Khitan filler,
+        # variation selector, and the grapheme joiner.
+        for full_name in ["\u2800", "\U00013441", "\U00016fe4", "\ufe0f", "\u034f", "\u115f\u1160", " \u3164 \u2800 "]:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in full_name]):
+                response = self.register(full_name=full_name)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["full_name"], [BLANK_MESSAGE])
+        self.assertFalse(User.objects.exists())
+
+    def test_keeps_a_blank_looking_letter_inside_a_visible_name(self):
+        response = self.register(full_name="Alice\u3164Reyes")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["user"]["full_name"], "Alice\u3164Reyes")
+        self.assertEqual(User.objects.get(username="alice").first_name, "Alice\u3164Reyes")
+
     def test_rejects_a_password_like_the_name(self):
         full_name = "Alice Reyes Maria"
 
@@ -428,6 +446,30 @@ class MeUpdateTests(APITestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertEqual(response.data, {"full_name": [message]})
                 self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+
+    def test_rejects_every_kind_of_blank_looking_name_and_keeps_the_old_one(self):
+        User.objects.filter(pk=self.user.pk).update(first_name="Alice", last_name="Reyes")
+        for full_name in ["\u2800", "\U00013442", "\U00016fe4", "\ufe0f", "\u034f", "\u115f\u1160", " \u3164 \u2800 "]:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in full_name]):
+                response = self.patch({"full_name": full_name})
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data, {"full_name": [BLANK_MESSAGE]})
+                self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+
+    def test_a_user_with_a_blank_looking_stored_name_can_set_a_real_one(self):
+        User.objects.filter(pk=self.user.pk).update(first_name="\u3164", last_name="")
+
+        response = self.patch({"full_name": "Alice Reyes"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.name_columns(), ("Alice", "Reyes"))
+
+    def test_keeps_a_blank_looking_letter_inside_a_visible_name(self):
+        response = self.patch({"full_name": "Alice\u3164 Reyes"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.name_columns(), ("Alice\u3164", "Reyes"))
 
     def test_ignores_every_other_field(self):
         response = self.patch(

@@ -1,3 +1,6 @@
+import hashlib
+
+from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase
 
@@ -16,6 +19,7 @@ from storefront.forms import (
     address_initial,
     apply_api_errors,
     new_address_initial,
+    validate_name_is_visible,
 )
 
 COUNTRY_CHOICES = [("PH", "Philippines"), ("SG", "Singapore")]
@@ -28,6 +32,9 @@ BLANK_LOOKING_LETTERS = (
     "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
     "\U00013441", "\U00013442", "\U00016fe4",
 )
+
+# The same digest is pinned in shop-api's accounts/test_names.py. Change both together.
+BLANK_CHARACTERS_DIGEST = "27563911a40878f67e45260e50ae15b569f3b471513e842e2585bfebffdabc33"
 
 
 def product_data(**overrides) -> dict:
@@ -56,6 +63,17 @@ class RegisterFormTests(SimpleTestCase):
 
         self.assertFalse(form.is_valid())
         self.assertEqual(form.errors["full_name"], ["Keep your name to 100 characters or fewer."])
+
+    def test_blank_looking_letters_alone_are_invalid_and_inside_a_name_are_valid(self):
+        for char in BLANK_LOOKING_LETTERS:
+            with self.subTest(code=f"U+{ord(char):04X}"):
+                blank = RegisterForm(self.data(full_name=char))
+                inside = RegisterForm(self.data(full_name=f"Ana{char}Reyes"))
+
+                self.assertFalse(blank.is_valid())
+                self.assertEqual(blank.errors["full_name"], ["Enter your name."])
+                self.assertTrue(inside.is_valid(), inside.errors)
+                self.assertEqual(inside.cleaned_data["full_name"], f"Ana{char}Reyes")
 
     def test_name_with_nothing_visible_is_invalid(self):
         form = RegisterForm(self.data(full_name="​‍"))
@@ -113,6 +131,19 @@ class AccountFormTests(SimpleTestCase):
         # shop-api's test_names.py asserts the same count, which is the parity check between the apps.
         self.assertEqual(len(BLANK_CHARACTERS), 4178)
         self.assertIn("\u2800", BLANK_CHARACTERS)
+
+    def test_the_blank_set_has_the_same_members_as_the_api(self):
+        # shop-api's test_names.py pins the same digest of the sorted code points; the count alone would miss
+        # a swapped range.
+        members = ",".join(str(ord(char)) for char in sorted(BLANK_CHARACTERS))
+
+        self.assertEqual(hashlib.sha256(members.encode()).hexdigest(), BLANK_CHARACTERS_DIGEST)
+
+    def test_every_blank_character_alone_is_invalid(self):
+        for char in sorted(BLANK_CHARACTERS):
+            with self.assertRaises(ValidationError, msg=f"U+{ord(char):04X}") as caught:
+                validate_name_is_visible(char)
+            self.assertEqual(caught.exception.messages, ["Enter your name."], f"U+{ord(char):04X}")
 
     def test_blank_looking_letters_alone_get_the_blank_message(self):
         for name in (*BLANK_LOOKING_LETTERS, "\u115f\u1160", " \u3164 ", "\u3164 \u2800"):

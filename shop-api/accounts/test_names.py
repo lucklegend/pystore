@@ -1,3 +1,4 @@
+import hashlib
 import sys
 
 from django.contrib.auth import get_user_model
@@ -29,6 +30,9 @@ BLANK_LOOKING_LETTERS = [
     "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
     "\U00013441", "\U00013442", "\U00016fe4",
 ]
+
+# The same digest is pinned in shop-web's storefront/tests/test_forms.py. Change both together.
+BLANK_CHARACTERS_DIGEST = "27563911a40878f67e45260e50ae15b569f3b471513e842e2585bfebffdabc33"
 
 NAMES = [
     "Cher",
@@ -102,6 +106,22 @@ class CleanFullNameTests(SimpleTestCase):
         # U+3164 is not whitespace, so it stays put and the space after it is kept.
         self.assertEqual(clean_full_name("Ana\u3164 Reyes"), "Ana\u3164 Reyes")
         self.assertEqual(clean_full_name("\u2764\ufe0f Ana"), "\u2764\ufe0f Ana")
+
+    def test_the_blank_set_has_the_same_members_as_the_storefront_copy(self):
+        # shop-web cannot import this module, so each app pins a digest of its sorted code points. A mistyped or
+        # missing range in either copy breaks its own test, and the count alone would miss a swapped range.
+        members = ",".join(str(ord(char)) for char in sorted(BLANK_CHARACTERS))
+
+        self.assertEqual(hashlib.sha256(members.encode()).hexdigest(), BLANK_CHARACTERS_DIGEST)
+
+    def test_a_blank_letter_with_a_hidden_character_gets_the_blank_message(self):
+        # Nothing visible is checked before hidden characters, so these stay "blank", not "hidden character".
+        for value in ["\u3164\x00", "\u3164\u202e", "\u2800\U00013441\ud800", "\u034f \u2067"]:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in value]):
+                self.assert_rejected(value, BLANK_MESSAGE)
+
+    def test_a_visible_letter_with_a_blank_letter_and_a_hidden_character_gets_the_hidden_message(self):
+        self.assert_rejected("Ana\u3164\x00", HIDDEN_CHARACTER_MESSAGE)
 
     def test_length_cap_counts_the_cleaned_name(self):
         self.assertEqual(clean_full_name("a" * FULL_NAME_MAX_LENGTH), "a" * FULL_NAME_MAX_LENGTH)
