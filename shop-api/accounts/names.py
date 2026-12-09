@@ -59,9 +59,10 @@ DEFAULT_IGNORABLE_RANGES = (
     (0xE01F0, 0xE0FFF),  # reserved
 )
 
-# Characters that draw nothing but sit outside any property that says so. U+2800 BRAILLE PATTERN BLANK is a
-# braille cell with no dots raised; it is not default-ignorable and not whitespace.
-BLANK_SYMBOLS = frozenset("\u2800")
+# Characters that draw nothing but sit outside any property that says so. None is default-ignorable or
+# whitespace: U+2800 BRAILLE PATTERN BLANK is a braille cell with no dots raised, U+13441 and U+13442 are
+# Egyptian hieroglyph full and half blanks (Lo), and U+16FE4 KHITAN SMALL SCRIPT FILLER is Mn.
+BLANK_SYMBOLS = frozenset("\u2800\U00013441\U00013442\U00016fe4")
 
 BLANK_CHARACTERS = BLANK_SYMBOLS | frozenset(
     chr(code) for start, end in DEFAULT_IGNORABLE_RANGES for code in range(start, end + 1)

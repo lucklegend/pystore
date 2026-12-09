@@ -21,10 +21,12 @@ from storefront.forms import (
 COUNTRY_CHOICES = [("PH", "Philippines"), ("SG", "Singapore")]
 CATEGORIES = [{"id": 1, "name": "Tea"}, {"id": 2, "name": "Coffee"}]
 # The ticket's six, then one from each other range the old rule missed: Khmer vowel, Mongolian selector,
-# variation selectors 1-16 and 17-256, a reserved code point in two ranges, and the last reserved range.
+# variation selectors 1-16 and 17-256, a reserved code point in two ranges, and the last reserved range,
+# then the hieroglyph blanks and the Khitan filler.
 BLANK_LOOKING_LETTERS = (
     "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u034f",
     "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
+    "\U00013441", "\U00013442", "\U00016fe4",
 )
 
 
@@ -109,7 +111,7 @@ class AccountFormTests(SimpleTestCase):
 
     def test_the_blank_set_matches_the_api(self):
         # shop-api's test_names.py asserts the same count, which is the parity check between the apps.
-        self.assertEqual(len(BLANK_CHARACTERS), 4175)
+        self.assertEqual(len(BLANK_CHARACTERS), 4178)
         self.assertIn("\u2800", BLANK_CHARACTERS)
 
     def test_blank_looking_letters_alone_get_the_blank_message(self):

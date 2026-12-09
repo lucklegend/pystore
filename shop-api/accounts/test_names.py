@@ -23,10 +23,11 @@ BIDI_CONTROLS = [*"‪‫‬‭‮", *"⁦⁧⁨⁩"]
 REJECTED_CONTROLS = [chr(code) for code in [*range(0x20), 0x7F, *range(0x80, 0xA0)] if chr(code) not in "\t\n\v\f\r"]
 # The ticket's six, then one from each other range the old rule (whitespace, Cc, Cf, Cs) let through as visible:
 # Khmer inherent vowel, Mongolian free variation selector, variation selector-16 and -17, and reserved
-# default-ignorables (U+2065, U+FFF0, U+E01F0).
+# default-ignorables (U+2065, U+FFF0, U+E01F0), then the hieroglyph blanks and the Khitan filler.
 BLANK_LOOKING_LETTERS = [
     "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u034f",
     "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
+    "\U00013441", "\U00013442", "\U00016fe4",
 ]
 
 NAMES = [
@@ -79,7 +80,7 @@ class CleanFullNameTests(SimpleTestCase):
         self.assertEqual(clean_full_name("​Ana​"), "​Ana​")
 
     def test_the_blank_set_is_unicode_default_ignorables_plus_braille_blank(self):
-        self.assertEqual(len(BLANK_CHARACTERS), 4175)
+        self.assertEqual(len(BLANK_CHARACTERS), 4178)
         self.assertIn("\u2800", BLANK_CHARACTERS)
 
     def test_blank_looking_letters_alone_get_the_blank_message(self):
