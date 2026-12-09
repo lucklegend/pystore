@@ -78,8 +78,8 @@ def is_visible(char: str) -> bool:
 
     Format characters (category Cf: zero-width space, joiners, word joiner, BOM, bidi marks) draw nothing on
     their own. Controls and surrogates are rejected as hidden anyway, so a name of only those is blank.
-    Default-ignorable characters (fillers, the grapheme joiner, variation selectors) and the braille blank
-    draw nothing either.
+    Default-ignorable characters (fillers, the grapheme joiner, variation selectors) and the BLANK_SYMBOLS (the
+    braille blank, the hieroglyph blanks, the Khitan filler) draw nothing either.
     """
     return (
         not is_whitespace(char)

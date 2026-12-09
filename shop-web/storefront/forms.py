@@ -88,7 +88,8 @@ def validate_name_is_visible(value: str) -> None:
 
     Mirrors the API's rule: whitespace, controls, lone surrogates and Unicode format characters
     (categories Cc, Cs, Cf) are not visible. Neither are the default-ignorable characters (Hangul
-    fillers, the grapheme joiner, variation selectors) or the braille blank, which draw nothing.
+    fillers, the grapheme joiner, variation selectors) or the BLANK_SYMBOLS (the braille blank, the
+    hieroglyph blanks, the Khitan filler), which draw nothing.
     """
     if not any(is_visible(char) for char in value):
         raise ValidationError(FULL_NAME_BLANK_MESSAGE, code="required")

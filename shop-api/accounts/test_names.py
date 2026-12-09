@@ -83,7 +83,7 @@ class CleanFullNameTests(SimpleTestCase):
         self.assert_rejected("a\x00", HIDDEN_CHARACTER_MESSAGE)
         self.assertEqual(clean_full_name("​Ana​"), "​Ana​")
 
-    def test_the_blank_set_is_unicode_default_ignorables_plus_braille_blank(self):
+    def test_the_blank_set_is_unicode_default_ignorables_plus_blank_symbols(self):
         self.assertEqual(len(BLANK_CHARACTERS), 4178)
         self.assertIn("\u2800", BLANK_CHARACTERS)
 

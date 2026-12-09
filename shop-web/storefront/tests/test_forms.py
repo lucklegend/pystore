@@ -128,7 +128,8 @@ class AccountFormTests(SimpleTestCase):
                 self.assertEqual(form.errors["full_name"], ["Enter your name."])
 
     def test_the_blank_set_matches_the_api(self):
-        # shop-api's test_names.py asserts the same count, which is the parity check between the apps.
+        # shop-api's test_names.py asserts the same count. The count alone can't catch a swapped range: the parity
+        # check between the apps is the digest test, test_the_blank_set_has_the_same_members_as_the_api.
         self.assertEqual(len(BLANK_CHARACTERS), 4178)
         self.assertIn("\u2800", BLANK_CHARACTERS)
 
