@@ -1,3 +1,4 @@
+import hashlib
 import sys
 
 from django.contrib.auth import get_user_model
@@ -5,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
 
 from accounts.names import (
+    BLANK_CHARACTERS,
     BLANK_MESSAGE,
     FULL_NAME_MAX_LENGTH,
     HIDDEN_CHARACTER_MESSAGE,
@@ -20,6 +22,17 @@ User = get_user_model()
 BIDI_CONTROLS = [*"‪‫‬‭‮", *"⁦⁧⁨⁩"]
 # Every C0 and C1 control except the five collapsed as whitespace.
 REJECTED_CONTROLS = [chr(code) for code in [*range(0x20), 0x7F, *range(0x80, 0xA0)] if chr(code) not in "\t\n\v\f\r"]
+# The ticket's six, then one from each other range the old rule (whitespace, Cc, Cf, Cs) let through as visible:
+# Khmer inherent vowel, Mongolian free variation selector, variation selector-16 and -17, and reserved
+# default-ignorables (U+2065, U+FFF0, U+E01F0), then the hieroglyph blanks and the Khitan filler.
+BLANK_LOOKING_LETTERS = [
+    "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u034f",
+    "\u17b4", "\u180b", "\u180f", "\ufe0f", "\U000e0100", "\u2065", "\ufff0", "\U000e01f0",
+    "\U00013441", "\U00013442", "\U00016fe4",
+]
+
+# The same digest is pinned in shop-web's storefront/tests/test_forms.py. Change both together.
+BLANK_CHARACTERS_DIGEST = "27563911a40878f67e45260e50ae15b569f3b471513e842e2585bfebffdabc33"
 
 NAMES = [
     "Cher",
@@ -69,6 +82,46 @@ class CleanFullNameTests(SimpleTestCase):
     def test_a_visible_letter_next_to_hidden_characters_is_not_blank(self):
         self.assert_rejected("a\x00", HIDDEN_CHARACTER_MESSAGE)
         self.assertEqual(clean_full_name("​Ana​"), "​Ana​")
+
+    def test_the_blank_set_is_unicode_default_ignorables_plus_blank_symbols(self):
+        self.assertEqual(len(BLANK_CHARACTERS), 4178)
+        self.assertIn("\u2800", BLANK_CHARACTERS)
+
+    def test_blank_looking_letters_alone_get_the_blank_message(self):
+        cases = [*BLANK_LOOKING_LETTERS, "\u115f\u1160", " \u3164 ", "\u3164 \u2800"]
+        for value in cases:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in value]):
+                self.assert_rejected(value, BLANK_MESSAGE)
+
+    def test_every_blank_character_alone_is_blank(self):
+        for char in sorted(BLANK_CHARACTERS):
+            with self.assertRaises(ValidationError, msg=f"U+{ord(char):04X}") as caught:
+                clean_full_name(char)
+            self.assertEqual(caught.exception.messages, [BLANK_MESSAGE], f"U+{ord(char):04X}")
+
+    def test_blank_looking_letters_inside_a_visible_name_are_accepted(self):
+        for char in BLANK_LOOKING_LETTERS:
+            with self.subTest(code=f"U+{ord(char):04X}"):
+                self.assertEqual(clean_full_name(f"Ana{char}Reyes"), f"Ana{char}Reyes")
+        # U+3164 is not whitespace, so it stays put and the space after it is kept.
+        self.assertEqual(clean_full_name("Ana\u3164 Reyes"), "Ana\u3164 Reyes")
+        self.assertEqual(clean_full_name("\u2764\ufe0f Ana"), "\u2764\ufe0f Ana")
+
+    def test_the_blank_set_has_the_same_members_as_the_storefront_copy(self):
+        # shop-web cannot import this module, so each app pins a digest of its sorted code points. A mistyped or
+        # missing range in either copy breaks its own test, and the count alone would miss a swapped range.
+        members = ",".join(str(ord(char)) for char in sorted(BLANK_CHARACTERS))
+
+        self.assertEqual(hashlib.sha256(members.encode()).hexdigest(), BLANK_CHARACTERS_DIGEST)
+
+    def test_a_blank_letter_with_a_hidden_character_gets_the_blank_message(self):
+        # Nothing visible is checked before hidden characters, so these stay "blank", not "hidden character".
+        for value in ["\u3164\x00", "\u3164\u202e", "\u2800\U00013441\ud800", "\u034f \u2067"]:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in value]):
+                self.assert_rejected(value, BLANK_MESSAGE)
+
+    def test_a_visible_letter_with_a_blank_letter_and_a_hidden_character_gets_the_hidden_message(self):
+        self.assert_rejected("Ana\u3164\x00", HIDDEN_CHARACTER_MESSAGE)
 
     def test_length_cap_counts_the_cleaned_name(self):
         self.assertEqual(clean_full_name("a" * FULL_NAME_MAX_LENGTH), "a" * FULL_NAME_MAX_LENGTH)

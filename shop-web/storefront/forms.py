@@ -18,6 +18,51 @@ MAX_ADDRESSES = 20
 FULL_NAME_MAX_LENGTH = 100
 FULL_NAME_BLANK_MESSAGE = "Enter your name."
 
+# A mirror of shop-api's accounts.names.BLANK_CHARACTERS. Keep the two in step; shop-api's 400 stays the backstop.
+# Unicode's Default_Ignorable_Code_Point property, from DerivedCoreProperties.txt (Unicode 15.0, the
+# version Python 3.12's unicodedata ships; unchanged in 16.0). A renderer draws these as nothing. Most are
+# category Cf, but the Hangul fillers are Lo, the grapheme joiner, Khmer inherent vowels and variation
+# selectors are Mn, and some are reserved (Cn), so no category test catches them all. unicodedata does not
+# expose the property, so the ranges are copied here.
+DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD),  # SOFT HYPHEN
+    (0x034F, 0x034F),  # COMBINING GRAPHEME JOINER
+    (0x061C, 0x061C),  # ARABIC LETTER MARK
+    (0x115F, 0x1160),  # HANGUL CHOSEONG FILLER..HANGUL JUNGSEONG FILLER
+    (0x17B4, 0x17B5),  # KHMER VOWEL INHERENT AQ..KHMER VOWEL INHERENT AA
+    (0x180B, 0x180D),  # MONGOLIAN FREE VARIATION SELECTOR ONE..THREE
+    (0x180E, 0x180E),  # MONGOLIAN VOWEL SEPARATOR
+    (0x180F, 0x180F),  # MONGOLIAN FREE VARIATION SELECTOR FOUR
+    (0x200B, 0x200F),  # ZERO WIDTH SPACE..RIGHT-TO-LEFT MARK
+    (0x202A, 0x202E),  # LEFT-TO-RIGHT EMBEDDING..RIGHT-TO-LEFT OVERRIDE
+    (0x2060, 0x2064),  # WORD JOINER..INVISIBLE PLUS
+    (0x2065, 0x2065),  # reserved
+    (0x2066, 0x206F),  # LEFT-TO-RIGHT ISOLATE..NOMINAL DIGIT SHAPES
+    (0x3164, 0x3164),  # HANGUL FILLER
+    (0xFE00, 0xFE0F),  # VARIATION SELECTOR-1..16
+    (0xFEFF, 0xFEFF),  # ZERO WIDTH NO-BREAK SPACE
+    (0xFFA0, 0xFFA0),  # HALFWIDTH HANGUL FILLER
+    (0xFFF0, 0xFFF8),  # reserved
+    (0x1BCA0, 0x1BCA3),  # SHORTHAND FORMAT LETTER OVERLAP..UP STEP
+    (0x1D173, 0x1D17A),  # MUSICAL SYMBOL BEGIN BEAM..END PHRASE
+    (0xE0000, 0xE0000),  # reserved
+    (0xE0001, 0xE0001),  # LANGUAGE TAG
+    (0xE0002, 0xE001F),  # reserved
+    (0xE0020, 0xE007F),  # TAG SPACE..CANCEL TAG
+    (0xE0080, 0xE00FF),  # reserved
+    (0xE0100, 0xE01EF),  # VARIATION SELECTOR-17..256
+    (0xE01F0, 0xE0FFF),  # reserved
+)
+
+# Characters that draw nothing but sit outside any property that says so. None is default-ignorable or
+# whitespace: U+2800 BRAILLE PATTERN BLANK is a braille cell with no dots raised, U+13441 and U+13442 are
+# Egyptian hieroglyph full and half blanks (Lo), and U+16FE4 KHITAN SMALL SCRIPT FILLER is Mn.
+BLANK_SYMBOLS = frozenset("\u2800\U00013441\U00013442\U00016fe4")
+
+BLANK_CHARACTERS = BLANK_SYMBOLS | frozenset(
+    chr(code) for start, end in DEFAULT_IGNORABLE_RANGES for code in range(start, end + 1)
+)
+
 
 def apply_api_errors(form: forms.Form, error: ApiError) -> None:
     """Show a 400 from the API on the form fields whose names match the API's."""
@@ -34,13 +79,19 @@ class LoginForm(forms.Form):
     password = forms.CharField(widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
 
 
+def is_visible(char: str) -> bool:
+    return not char.isspace() and char not in BLANK_CHARACTERS and unicodedata.category(char) not in {"Cc", "Cf", "Cs"}
+
+
 def validate_name_is_visible(value: str) -> None:
     """Reject a name with nothing a reader can see, such as one made only of zero-width characters.
 
     Mirrors the API's rule: whitespace, controls, lone surrogates and Unicode format characters
-    (categories Cc, Cs, Cf) are not visible.
+    (categories Cc, Cs, Cf) are not visible. Neither are the default-ignorable characters (Hangul
+    fillers, the grapheme joiner, variation selectors) or the BLANK_SYMBOLS (the braille blank, the
+    hieroglyph blanks, the Khitan filler), which draw nothing.
     """
-    if not any(not char.isspace() and unicodedata.category(char) not in {"Cc", "Cf", "Cs"} for char in value):
+    if not any(is_visible(char) for char in value):
         raise ValidationError(FULL_NAME_BLANK_MESSAGE, code="required")
 
 

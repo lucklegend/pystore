@@ -107,6 +107,15 @@ class SaveNameTests(StorefrontTestCase):
         self.assertEqual(self.client.session[USER_KEY], NAMED)
         self.assertEqual(self.client.session[TOKEN_KEY], "secret-token")
 
+    def test_blank_looking_name_makes_no_api_call(self):
+        for value in ["\u3164", "\u2800", "\U00016fe4", "\ufe0f"]:
+            with self.subTest(code=f"U+{ord(value):04X}"):
+                response = self.client.post(URL, {"full_name": value})
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["form"].errors["full_name"], ["Enter your name."])
+        self.api.update_me.assert_not_called()
+
     def test_invalid_post_makes_no_api_call_and_focuses_the_field(self):
         cases = [("", "Enter your name."), ("   ", "Enter your name."),
                  ("a" * 101, "Keep your name to 100 characters or fewer.")]

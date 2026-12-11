@@ -97,6 +97,15 @@ class RegisterViewTests(StorefrontTestCase):
         self.assertIn("full_name", response.context["form"].errors)
         self.api.register.assert_not_called()
 
+    def test_blank_looking_name_does_not_call_the_api(self):
+        for full_name in ["\u3164", "\u2800", "\U00013441", "\u115f\u1160"]:
+            with self.subTest(code=[f"U+{ord(char):04X}" for char in full_name]):
+                response = self.client.post(REGISTER, self.data(full_name=full_name))
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["form"].errors["full_name"], ["Enter your name."])
+        self.api.register.assert_not_called()
+
     def test_api_full_name_error_lands_on_the_field(self):
         self.api.register.side_effect = ApiError(400, {"full_name": ["Enter a name."]})
 
