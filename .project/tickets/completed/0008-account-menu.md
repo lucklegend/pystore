@@ -59,5 +59,22 @@ Decisions the diff doesn't explain:
   at a fixed spot at the header's top right. A browser with no Popover API shows the three items inline.
 - The caret is `aria-hidden`, so the button's accessible name stays "Hi, <username>".
 
-Not verified in a real browser at the gate (login needs shop-api running): open and close, the caret and the
-anchor placement. Unreviewed: no code review or security review ran.
+Not verified in a real browser (login needs shop-api running): open and close, the caret and the anchor
+placement.
+
+## Code review (2026-12-11)
+
+Round 1 asked for changes in the CSS fallbacks, all fixed in `site.css`. Round 2 approved S1 with no open findings.
+No security review ran.
+
+- CR-1: the floating-panel rules (fixed position, inset, margin, shadow) are gated in
+  `@supports selector(:popover-open)`. Without the Popover API the menu sits inline in the header, rather than
+  pinned over the page with no way to close it. The anchor block's condition is now popover and anchor support.
+- CR-2: the menu items' hover and focus fall back to `var(--border)` and keep the browser's focus outline. The
+  `color-mix()` fill, and `outline: none` with it, sit in a `color-mix()` `@supports` block, as the
+  `.product-image` rule already does.
+- CR-3: in the fixed fallback the panel lines up with the content column (`max(16px, (100% - 1120px) / 2)`), not
+  the viewport edge.
+
+Accepted limit: in a browser with the Popover API but no anchor positioning, on a narrow screen where the header
+wraps taller than 64px, the fixed panel can cover the toggle. It still closes on Escape or a click outside.
