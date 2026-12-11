@@ -65,7 +65,6 @@ placement.
 ## Code review (2026-12-11)
 
 Round 1 asked for changes in the CSS fallbacks, all fixed in `site.css`. Round 2 approved S1 with no open findings.
-No security review ran.
 
 - CR-1: the floating-panel rules (fixed position, inset, margin, shadow) are gated in
   `@supports selector(:popover-open)`. Without the Popover API the menu sits inline in the header, rather than
@@ -78,3 +77,16 @@ No security review ran.
 
 Accepted limit: in a browser with the Popover API but no anchor positioning, on a narrow screen where the header
 wraps taller than 64px, the fixed panel can cover the toggle. It still closes on Escape or a click outside.
+
+## Security review (2026-12-11)
+
+Cleared, with no findings. The username is still escaped automatically inside the button. Log out is still a POST
+that needs the CSRF token. The X-Frame-Options default (DENY) keeps the page out of other sites' frames. The Wagtail
+editor can't write the `id`, `popover` or `popovertarget` attributes, and a planted duplicate `account-menu` would
+lose to the header's, which comes first. Visitors never get the menu.
+
+Older residual risks, not from this ticket:
+- The storefront renders CMS `intro` and `body` with `|safe`. HTML that reached those columns without passing
+  through the editor (`home/legacy_import.py`, a direct database write) isn't limited by it.
+- Embed HTML from oEmbed providers is rendered unchanged.
+- The framing protection depends on no proxy in front stripping X-Frame-Options.
