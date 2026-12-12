@@ -31,9 +31,15 @@ able to pay for an order, starting against a sandbox so no real money moves.
 ## Decided by the user (2026-12-12), answering the plan's open questions
 
 - **Currency:** every price in the shop is PHP and shows as `₱`. SG shoppers pay in PHP by card.
+  Showing or charging SGD by country is deferred to ticket 0009 (`for_planning`).
 - **Deadline to pay:** 24 hours. An order still unpaid after that is cancelled and its stock goes back.
 - **PayMongo facts:** the user will paste PayMongo's Checkout and webhook docs. Nobody fetches
   `developers.paymongo.com` by any route. The plan's unverified facts are checked against the pasted docs.
+
+- **Design flags:** all eight recommendations in `design.md` accepted. Times show in Manila time; orders under ₱20.00
+  can't be placed; the API refuses payment past the 24 hours; leaving PayMongo without paying gets its own wording;
+  Place order can't be pressed twice; refunds stay manual from the PayMongo dashboard, watched through the admin's
+  needs-refund filter. The home page's old payment logos and the product form's peso label are out of scope.
 
 ## Still open, for the planner to propose
 
