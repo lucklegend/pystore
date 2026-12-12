@@ -28,6 +28,13 @@ able to pay for an order, starting against a sandbox so no real money moves.
 - **When:** at checkout. Placing an order goes straight to payment. If payment fails or is abandoned, the order
   stays `pending` and the shopper can pay it later from the orders page.
 
+## Decided by the user (2026-12-12), answering the plan's open questions
+
+- **Currency:** every price in the shop is PHP and shows as `₱`. SG shoppers pay in PHP by card.
+- **Deadline to pay:** 24 hours. An order still unpaid after that is cancelled and its stock goes back.
+- **PayMongo facts:** the user will paste PayMongo's Checkout and webhook docs. Nobody fetches
+  `developers.paymongo.com` by any route. The plan's unverified facts are checked against the pasted docs.
+
 ## Still open, for the planner to propose
 
 - **Currency.** No currency is stored. PayMongo charges in PHP; what happens to SG orders?
