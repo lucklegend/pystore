@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from django import template
 from django.utils.dateformat import format as format_date
+from django.utils.dateparse import parse_datetime
 from django.utils.html import format_html
 
 register = template.Library()
@@ -34,8 +35,10 @@ def parse_instant(value) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
-        instant = datetime.fromisoformat(value)
+        instant = parse_datetime(value)
     except ValueError:
+        return None
+    if instant is None:
         return None
     return instant if instant.tzinfo else instant.replace(tzinfo=timezone.utc)
 

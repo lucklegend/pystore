@@ -14,6 +14,7 @@ from ..cart import MAX_QUANTITY, Cart
 from ..countries import country_choices
 from ..decorators import shop_login_required
 from ..forms import MAX_ADDRESSES, AddressForm, AddToCartForm, apply_api_errors, new_address_initial
+from ..session import sign_out
 from ..templatetags.shop_format import parse_instant
 
 # The address picked on the cart this visit, by an inline add or a checkout that bounced.
@@ -27,14 +28,22 @@ PAYMENT_CHECK_FAILED = (
 )
 
 
-class SeeOther(HttpResponseRedirect):
+def see_other(url: str) -> HttpResponse:
     """A 303, so the browser follows a POST with a GET."""
-
-    status_code = 303
+    response = HttpResponseRedirect(url)
+    response.status_code = 303
+    return response
 
 
 def see_other_order(order_id: int) -> HttpResponse:
-    return SeeOther(reverse("storefront:order_detail", kwargs={"order_id": order_id}))
+    return see_other(reverse("storefront:order_detail", kwargs={"order_id": order_id}))
+
+
+def login_then_order(request: HttpRequest, order_id: int, message: str) -> HttpResponse:
+    """Send a shopper to log in and then back to the order page. The POST-only action URL can't take a GET."""
+    messages.info(request, message)
+    query = urlencode({"next": reverse("storefront:order_detail", kwargs={"order_id": order_id})})
+    return redirect(f"{reverse('storefront:login')}?{query}")
 
 
 def https_checkout_url(started: object) -> str | None:
@@ -46,10 +55,10 @@ def https_checkout_url(started: object) -> str | None:
     return url if parts.scheme == "https" and parts.netloc else None
 
 
-def payment_state(order: dict, shop_user: dict) -> dict:
+def payment_state(order: dict, shop_user: dict, now: datetime) -> dict:
     """Whether this shopper can pay the order now. The template can't compare pay_by with the clock."""
     pay_by = parse_instant(order["pay_by"])
-    overdue = order["status"] == "pending" and pay_by is not None and pay_by <= datetime.now(timezone.utc)
+    overdue = order["status"] == "pending" and pay_by is not None and pay_by <= now
     own = order["username"] == shop_user["username"]
     return {"overdue": overdue, "payable": order["status"] == "pending" and own and not overdue}
 
@@ -262,7 +271,7 @@ def checkout(request: HttpRequest) -> HttpResponse:
         if error.status == 400:
             reason = error.message
     if checkout_url:
-        return SeeOther(checkout_url)
+        return see_other(checkout_url)
     messages.warning(request, f"Order #{order_id} is placed, but we couldn't start payment. {reason}")
     return see_other_order(order_id)
 
@@ -271,7 +280,8 @@ def checkout(request: HttpRequest) -> HttpResponse:
 def order_list(request: HttpRequest) -> HttpResponse:
     page = parse_page(request.GET.get("page", "1"))
     data = request.shop_api.list_orders(page)
-    orders = [{**order, "payable": payment_state(order, request.shop_user)["payable"]} for order in data["results"]]
+    now = datetime.now(timezone.utc)
+    orders = [{**order, "payable": payment_state(order, request.shop_user, now)["payable"]} for order in data["results"]]
     context = {
         "orders": orders,
         "prev_query": page_query(request, page - 1) if data["previous"] else None,
@@ -283,15 +293,23 @@ def order_list(request: HttpRequest) -> HttpResponse:
 @shop_login_required
 def order_detail(request: HttpRequest, order_id: int) -> HttpResponse:
     order = request.shop_api.get_order(order_id)
-    return render(request, "storefront/order_detail.html", {"order": order, **payment_state(order, request.shop_user)})
+    return render(
+        request,
+        "storefront/order_detail.html",
+        {"order": order, **payment_state(order, request.shop_user, datetime.now(timezone.utc))},
+    )
 
 
 @require_POST
-@shop_login_required
 def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
+    if not request.shop_user:
+        return login_then_order(request, order_id, "Please log in to continue.")
     try:
         request.shop_api.cancel_order(order_id)
     except ApiError as error:
+        if error.status == 401:
+            sign_out(request.session)
+            return login_then_order(request, order_id, "Your session has expired. Please log in again.")
         if error.status != 400:
             raise
         messages.error(request, error.message)
@@ -301,12 +319,16 @@ def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
 
 
 @require_POST
-@shop_login_required
 def order_pay(request: HttpRequest, order_id: int) -> HttpResponse:
+    if not request.shop_user:
+        return login_then_order(request, order_id, "Please log in to continue.")
     try:
         checkout_url = https_checkout_url(request.shop_api.start_payment(order_id))
     except ApiError as error:
-        if error.status in (401, 404):
+        if error.status == 401:
+            sign_out(request.session)
+            return login_then_order(request, order_id, "Your session has expired. Please log in again.")
+        if error.status == 404:
             raise
         if error.status == 400:
             messages.error(request, error.message)
@@ -318,7 +340,7 @@ def order_pay(request: HttpRequest, order_id: int) -> HttpResponse:
     if checkout_url is None:
         messages.error(request, PAYMENT_START_FAILED)
         return see_other_order(order_id)
-    return SeeOther(checkout_url)
+    return see_other(checkout_url)
 
 
 def payment_return_message(order: dict, left_the_page: bool) -> tuple[int, str]:

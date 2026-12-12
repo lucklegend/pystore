@@ -1,6 +1,10 @@
+from datetime import timedelta
 from decimal import Decimal
 
+from django.test import SimpleTestCase
+
 from storefront.api import ApiError
+from storefront.templatetags.shop_format import parse_instant
 
 from .helpers import CHECKOUT_URL, CUSTOMER, STAFF, StorefrontTestCase, address, order, page, product
 
@@ -524,3 +528,29 @@ class OrderViewTests(StorefrontTestCase):
         self.assertEqual(self.client.get("/shop/orders/7/cancel/").status_code, 405)
         self.assertEqual(self.client.post("/shop/orders/7/cancel/").status_code, 302)
         self.api.cancel_order.assert_not_called()
+
+    def test_cancel_and_pay_send_a_logged_out_shopper_back_to_the_order_page(self):
+        for action in ("cancel", "pay"):
+            response = self.client.post(f"/shop/orders/7/{action}/")
+
+            self.assertRedirects(response, "/account/login/?next=%2Fshop%2Forders%2F7%2F", fetch_redirect_response=False)
+
+    def test_cancel_and_pay_send_an_expired_token_back_to_the_order_page(self):
+        self.log_in()
+        self.api.cancel_order.side_effect = ApiError(401, {})
+        self.api.start_payment.side_effect = ApiError(401, {})
+
+        for action in ("cancel", "pay"):
+            response = self.client.post(f"/shop/orders/7/{action}/")
+
+            self.assertRedirects(response, "/account/login/?next=%2Fshop%2Forders%2F7%2F", fetch_redirect_response=False)
+            self.log_in()
+
+
+class ParseInstantTests(SimpleTestCase):
+    def test_a_trailing_z_is_utc(self):
+        self.assertEqual(parse_instant("2026-12-13T03:04:05.123456Z").utcoffset(), timedelta(0))
+
+    def test_bad_input_is_none(self):
+        for value in (None, "", "soon", "2026-13-45T00:00:00Z"):
+            self.assertIsNone(parse_instant(value))
