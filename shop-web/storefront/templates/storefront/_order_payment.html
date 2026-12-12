@@ -1,0 +1,39 @@
+{% load shop_format %}
+{% with payment=order.payment %}
+  <section class="card payment-card" aria-labelledby="payment-heading">
+    <div class="card-body">
+      <h2 id="payment-heading">Payment</h2>
+      {% if order.status == "cancelled" and payment.status == "paid" %}
+        <p class="message warning">This order was cancelled, and we'll refund your payment.</p>
+      {% endif %}
+      <p class="payment-summary">
+        {% if order.status == "pending" %}
+          {% if overdue %}
+            Not paid. The time to pay ran out at {{ order.pay_by|local_datetime }}, so this order will be cancelled shortly.
+          {% else %}
+            {% if payment.status == "open" %}Payment started but not received yet.{% else %}Not paid yet.{% endif %}
+            {% if order.pay_by %}Pay by {{ order.pay_by|local_datetime }}, or this order will be cancelled.{% endif %}
+          {% endif %}
+        {% elif payment.status == "paid" %}
+          {% with method=payment.method|payment_method %}
+            Paid{% if method %} by {{ method }}{% endif %}{% if payment.paid_at %} on {{ payment.paid_at|local_datetime }}{% endif %}.
+          {% endwith %}
+        {% elif order.status == "cancelled" %}
+          This order was cancelled before it was paid. Nothing was charged.
+        {% else %}
+          Paid.
+        {% endif %}
+      </p>
+      {% if order.status == "pending" and payment.status == "open" %}
+        <p class="small">Already paid? <a href="{% url 'storefront:order_payment_return' order.id %}">Check for your payment</a></p>
+      {% endif %}
+      {% if payable %}
+        <form class="pay-form" method="post" action="{% url 'storefront:order_pay' order.id %}">
+          {% csrf_token %}
+          <button class="button" type="submit" aria-describedby="pay-hint">Pay now</button>
+          <p id="pay-hint" class="muted small">You'll pay {{ order.total|money }} on PayMongo's secure page, by card, GCash or Maya.</p>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+{% endwith %}

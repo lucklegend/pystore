@@ -5,6 +5,7 @@ live in shop-api and are reached over REST at SHOP_API_URL. Sessions are
 signed cookies and cached CMS payloads live in process memory.
 """
 import os
+from decimal import Decimal
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -24,6 +25,8 @@ SHOP_API_PUBLIC_URL = os.environ.get("SHOP_API_PUBLIC_URL", "http://127.0.0.1:80
 # Must equal shop-api's SSO_CLIENT_SECRET. The default is for development only.
 SSO_CLIENT_SECRET = os.environ.get("SSO_CLIENT_SECRET", DEV_SSO_CLIENT_SECRET)
 CMS_CACHE_SECONDS = int(os.environ.get("CMS_CACHE_SECONDS", "60"))
+# PayMongo's smallest charge, in PHP. Must equal shop-api's minimum in store/paymongo.py.
+MIN_PAYABLE_AMOUNT = Decimal("20.00")
 
 if not DEBUG:
     for _name, _value, _dev_default in (

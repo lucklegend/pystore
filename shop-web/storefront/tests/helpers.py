@@ -15,6 +15,7 @@ from storefront.session import TOKEN_KEY, USER_KEY
 
 CUSTOMER = {"id": 1, "username": "alice", "email": "alice@example.com", "is_staff": False, "full_name": ""}
 STAFF = {"id": 2, "username": "sam", "email": "sam@example.com", "is_staff": True, "full_name": ""}
+CHECKOUT_URL = "https://checkout.paymongo.com/cs_test_abc"
 COUNTRIES = [{"code": "PH", "name": "Philippines"}, {"code": "SG", "name": "Singapore"}]
 
 
@@ -47,6 +48,9 @@ def order(order_id: int = 1, **overrides) -> dict:
             {"id": 1, "product": 1, "product_name": "Product 1", "quantity": 2, "unit_price": "10.00", "subtotal": "20.00"}
         ],
         "total": "20.00",
+        "currency": "PHP",
+        "pay_by": "2099-01-03T03:04:05Z",
+        "payment": None,
         "shipping_address": None,
         **overrides,
     }
@@ -91,6 +95,7 @@ class StorefrontTestCase(SimpleTestCase):
         self.api.get_cms_navigation.return_value = {"home_url": "/", "items": []}
         self.api.list_countries.return_value = COUNTRIES
         self.api.list_addresses.return_value = []
+        self.api.start_payment.return_value = {"checkout_url": CHECKOUT_URL}
         patcher = patch("storefront.middleware.ShopApi", return_value=self.api)
         self.api_class = patcher.start()
         self.addCleanup(patcher.stop)

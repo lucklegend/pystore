@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load shop_format %}
 {% block title %}Orders · Offsure Shop{% endblock %}
 {% block content %}
   <h1>{% if shop_user.is_staff %}All orders{% else %}Your orders{% endif %}</h1>
@@ -11,9 +12,16 @@
             <tr>
               <td><a href="{% url 'storefront:order_detail' order.id %}">#{{ order.id }}</a></td>
               {% if shop_user.is_staff %}<td>{{ order.username }}</td>{% endif %}
-              <td>{{ order.created_at|slice:":10" }}</td>
-              <td><span class="status status-{{ order.status }}">{{ order.status|capfirst }}</span></td>
-              <td class="num">${{ order.total }}</td>
+              <td>{{ order.created_at|local_datetime }}</td>
+              <td>
+                <span class="status status-{{ order.status }}">{{ order.status|capfirst }}</span>
+                {% if order.payable %}
+                  <form class="inline" method="post" action="{% url 'storefront:order_pay' order.id %}">
+                    {% csrf_token %}<button class="button small" type="submit" aria-label="Pay for order #{{ order.id }}">Pay</button>
+                  </form>
+                {% endif %}
+              </td>
+              <td class="num">{{ order.total|money }}</td>
             </tr>
           {% endfor %}
         </tbody>

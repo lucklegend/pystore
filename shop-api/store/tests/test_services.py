@@ -199,7 +199,7 @@ class CancelOrderTests(TestCase):
         mug = make_product(stock=5)
         order = place_order(self.user, [(tea.pk, 4), (mug.pk, 5)], self.address.pk)
 
-        cancelled = cancel_order(order)
+        cancelled = cancel_order(order, None)
 
         self.assertEqual(cancelled.status, Order.Status.CANCELLED)
         self.assertEqual(Order.objects.get(pk=order.pk).status, Order.Status.CANCELLED)
@@ -212,7 +212,7 @@ class CancelOrderTests(TestCase):
         Order.objects.filter(pk=order.pk).update(status=Order.Status.PAID)
 
         with self.assertRaises(ValidationError):
-            cancel_order(order)  # `order` in memory still says pending
+            cancel_order(order, None)  # `order` in memory still says pending
 
         self.assertEqual(Product.objects.get(pk=product.pk).stock, 9)
 
@@ -223,7 +223,7 @@ class CancelOrderTests(TestCase):
                 order = make_order(self.user, [(product, 1)], status=status)
 
                 with self.assertRaises(ValidationError) as caught:
-                    cancel_order(order)
+                    cancel_order(order, None)
 
                 self.assertEqual(str(caught.exception.detail["detail"]), "Only pending orders can be cancelled.")
                 self.assertEqual(Product.objects.get(pk=product.pk).stock, 10)
@@ -231,9 +231,9 @@ class CancelOrderTests(TestCase):
     def test_cancelling_twice_does_not_return_stock_twice(self):
         product = make_product(stock=10)
         order = place_order(self.user, [(product.pk, 3)], self.address.pk)
-        cancel_order(order)
+        cancel_order(order, None)
 
         with self.assertRaises(ValidationError):
-            cancel_order(order)
+            cancel_order(order, None)
 
         self.assertEqual(Product.objects.get(pk=product.pk).stock, 10)

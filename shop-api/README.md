@@ -106,6 +106,48 @@ Notes:
 - Users are matched by **username**: a source `admin` maps to whichever shop-api user is named `admin`. Unknown usernames are cleared and reported.
 - Everyone is logged out once at the switch, because the storefront moves to signed-cookie sessions with new cookie names. Existing CMS sessions are also signed out once, because this deploy adds the sign-out counter (`migrate` creates it); silent SSO usually signs staff straight back in.
 
+## Payments (PayMongo, test mode)
+
+Orders are paid on a PayMongo checkout page. With no secret key, payment is off: orders are placed and cancelled as before and the pay endpoints answer 503.
+
+**Keys.** Set `PAYMONGO_SECRET_KEY` and `PAYMONGO_WEBHOOK_SECRET` in the environment, or copy `.env.example` to `shop-api/.env` and fill them in. `.env` is git-ignored: never commit a key, and never put one in `settings.py` or shop-web.
+- Use a **test-mode** secret key (`sk_test_…`) from the PayMongo dashboard while developing. Test mode takes no real money, and PayMongo's test card and wallet numbers work on its checkout page. The key's prefix picks which signature a webhook is checked against (test or live), so a live key switches the shop to live mode. Each payment records the mode it was made in, shown as **Mode** in the order's Payments in `/admin/`: a test-mode payment took no real money, so don't ship on it.
+- With `DJANGO_DEBUG=0` the server refuses to start with a test key, since anyone could then pay with PayMongo's published test cards. To run a test-mode shop with debug off anyway (a staging copy, say), set `PAYMONGO_ALLOW_TEST_MODE=1`.
+- `PAYMONGO_WEBHOOK_SECRET` is shown when you create the webhook in the dashboard. Without it every webhook is refused, and a payment is then confirmed only when the shopper returns to the order page.
+
+**Webhooks locally.** PayMongo has to reach `POST /api/payments/paymongo/webhook/`, so run a tunnel to shop-api and register its public URL in the dashboard (Developers, Webhooks) for the event `checkout_session.payment.paid`:
+
+```powershell
+ngrok http 8001
+# webhook URL: https://<your-tunnel>.ngrok-free.app/api/payments/paymongo/webhook/
+```
+
+The webhook only tells shop-api which session to look at. The order is marked paid only after shop-api asks PayMongo about that session, so a forged call can't pay an order. Any other tunnel works the same way.
+
+**Unpaid orders expire.** A pending order holds its stock, so `expire_unpaid_orders` cancels each one older than `UNPAID_ORDER_HOURS` (default 24) and gives the stock back. For each it first asks PayMongo about the order's unpaid sessions, including ones already recorded expired: an order found paid is marked paid (the webhook may never have arrived), and the rest have their sessions expired and are cancelled. It works with payment off too. It is not a check on read, because an order nobody opens would never be released.
+
+```powershell
+.\.venv\Scripts\python manage.py expire_unpaid_orders --dry-run   # list what it would cancel
+.\.venv\Scripts\python manage.py expire_unpaid_orders             # cancel them
+.\.venv\Scripts\python manage.py expire_unpaid_orders --hours 48  # override UNPAID_ORDER_HOURS for this run
+```
+
+Run it every 15 minutes or so. Windows Task Scheduler (adjust the paths):
+
+```powershell
+schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders" /TR "C:\path\to\shop-api\.venv\Scripts\python.exe C:\path\to\shop-api\manage.py expire_unpaid_orders"
+```
+
+Task Scheduler starts the command in the wrong folder unless you set "Start in" to the `shop-api` folder in the task's Action, which `.env` needs to be found. cron:
+
+```
+*/15 * * * * cd /srv/shop-api && .venv/bin/python manage.py expire_unpaid_orders
+```
+
+An order whose PayMongo session can't be checked is left pending and tried again on the next run, and the command prints why. Either PayMongo didn't respond, or the shop is running on a test key and the order has an unpaid live-mode payment, which a test key can neither check nor close. In the second case, put the live key back and let the next run handle it. Don't cancel the order by changing its status in `/admin/`: that returns the stock while a live payment can still land.
+
+**Refunds are manual.** The shop has no refund feature. To refund, use the PayMongo dashboard. Money can land on an order that is already cancelled, for example when the shopper paid just as the order was cancelled, or on a session the shop had already recorded expired. Such a payment is recorded as paid with `needs_refund` set. In `/admin/`, open Orders and use the **needs refund** filter to find them, and refund each in the dashboard. Then open the order, untick **Needs refund** on that payment in the Payments section, and save: the order leaves the filter. The tick box is the only thing on a payment staff can change, and it can only be cleared, not set. Staff who cancel a paid order in `/admin/` refund it in the dashboard too.
+
 ## Configuration
 
 | Variable | Default |
@@ -119,13 +161,19 @@ Notes:
 | `SHOP_API_PUBLIC_URL` | `http://127.0.0.1:8001` (also the base of `MEDIA_URL`) |
 | `SSO_CLIENT_SECRET` | dev-only value. Must equal shop-web's. **Required** (non-default) when `DJANGO_DEBUG=0`; use `secrets.token_urlsafe(32)` or stronger |
 | `SSO_CODE_TTL_SECONDS` | `60` |
+| `PAYMONGO_SECRET_KEY` | empty, so payment is off. Also read from `shop-api/.env` |
+| `PAYMONGO_WEBHOOK_SECRET` | empty, so every webhook is refused. Also read from `shop-api/.env` |
+| `PAYMONGO_API_URL` | `https://api.paymongo.com/v1`. Must start with `https://`, or the server refuses to start |
+| `PAYMONGO_ALLOW_TEST_MODE` | `0`. Set `1` to allow a test key (`sk_test_…`) when `DJANGO_DEBUG=0`; without it the server refuses to start with one |
+| `UNPAID_ORDER_HOURS` | `24`. How long a pending order may stay unpaid |
 | `LEGACY_CMS_DATABASE` | `legacy_cms.sqlite3` next to `manage.py` (import input only) |
 
 `requirements.txt` pins `djangorestframework>=3.18.2,<3.19`.
 
 ## Deploying
 
-- **Secrets.** With `DJANGO_DEBUG=0` the server refuses to start without non-default `DJANGO_SECRET_KEY` and `SSO_CLIENT_SECRET`.
+- **Secrets.** With `DJANGO_DEBUG=0` the server refuses to start without non-default `DJANGO_SECRET_KEY` and `SSO_CLIENT_SECRET`, or with a test-mode `PAYMONGO_SECRET_KEY` unless `PAYMONGO_ALLOW_TEST_MODE=1`.
+- **Going live.** Switch to a live PayMongo key on a clean database. On a database that took test payments, first filter Orders in `/admin/` by **payment mode** Test: a paid order there took no real money, so don't ship it.
 - **HTTPS.** Set `DJANGO_SECURE_COOKIES=1`. Behind a TLS-terminating proxy, the proxy must pass the original scheme and `SECURE_PROXY_SSL_HEADER` must be set to match. The settings do not set it, and without it an `http://` `next` to an allowed host passes the redirect check. The shop-web to shop-api link (`SHOP_API_URL`) carries the client secret and tokens, so it must be HTTPS or a private network.
 - **Media.** Django serves `/media/` only with `DJANGO_DEBUG=1`. In production the web server must serve `MEDIA_ROOT` at `/media/`, with `X-Content-Type-Options: nosniff`.
 - **Throttle.** The redeem and address-write throttles use a per-process cache, so with several workers the limit applies per worker.

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load shop_format %}
 {% block title %}Cart · Offsure Shop{% endblock %}
 {% block content %}
   <h1>Your cart</h1>
@@ -10,7 +11,7 @@
           {% for item in items %}
             <tr>
               <td><a href="{% url 'storefront:product_detail' item.product.id %}">{{ item.product.name }}</a></td>
-              <td>${{ item.product.price }}</td>
+              <td>{{ item.product.price|money }}</td>
               <td>
                 <form method="post" action="{% url 'storefront:cart_update' item.product.id %}" class="qty-form">
                   {% csrf_token %}
@@ -18,7 +19,7 @@
                   <button class="button secondary small" type="submit">Update</button>
                 </form>
               </td>
-              <td class="num">${{ item.subtotal }}</td>
+              <td class="num">{{ item.subtotal|money }}</td>
               <td>
                 <form method="post" action="{% url 'storefront:cart_remove' item.product.id %}">
                   {% csrf_token %}<button class="link-button danger" type="submit">Remove</button>
@@ -27,7 +28,7 @@
             </tr>
           {% endfor %}
         </tbody>
-        <tfoot><tr><th colspan="3">Total</th><th class="num">${{ total }}</th><th></th></tr></tfoot>
+        <tfoot><tr><th colspan="3">Total</th><th class="num">{{ total|money }}</th><th></th></tr></tfoot>
       </table>
     </div>
     {% if shop_user %}
@@ -67,8 +68,25 @@
         {% endif %}
       </section>
       <div class="checkout">
-        <button class="button" type="submit" form="checkout-form"{% if not addresses %} disabled aria-describedby="no-address-hint"{% endif %}>Place order</button>
+        <button id="place-order" class="button" type="submit" form="checkout-form"{% if not addresses or below_minimum %} disabled{% endif %} aria-describedby="{% if not addresses %}no-address-hint {% endif %}{% if below_minimum %}min-hint {% endif %}pay-hint">Place order</button>
       </div>
+      {% if below_minimum %}<p id="min-hint" class="message warning">Orders under {{ min_payable|money }} can't be paid online.</p>{% endif %}
+      <p id="pay-hint" class="muted small">You'll pay on PayMongo's secure page next, by card, GCash or Maya.</p>
+      <script>
+        {# One press, one order: the page after Place order waits on the API and PayMongo, so a second press is easy. #}
+        (function () {
+          var button = document.getElementById("place-order");
+          var pressed = false;
+          document.getElementById("checkout-form").addEventListener("submit", function () {
+            pressed = true;
+            button.disabled = true;
+          });
+          // Back from PayMongo can restore this page from the cache with the button still disabled.
+          window.addEventListener("pageshow", function (event) {
+            if (event.persisted && pressed) { button.disabled = false; pressed = false; }
+          });
+        })();
+      </script>
     {% else %}
       <form method="post" action="{% url 'storefront:checkout' %}" class="checkout">
         {% csrf_token %}

@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from storefront.api import ApiError
 
-from .helpers import CUSTOMER, STAFF, StorefrontTestCase, address, order, page, product
+from .helpers import CHECKOUT_URL, CUSTOMER, STAFF, StorefrontTestCase, address, order, page, product
 
 NEW_ADDRESS = {
     "label": "office",
@@ -196,9 +196,10 @@ class CheckoutTests(StorefrontTestCase):
         response = self.client.post("/shop/checkout/", {"delivery_address": "5"})
 
         self.api.create_order.assert_called_once_with({1: 2, 3: 1}, 5)
-        self.assertRedirects(response, "/shop/orders/42/", fetch_redirect_response=False)
+        self.api.start_payment.assert_called_once_with(42)
+        self.assertRedirects(response, CHECKOUT_URL, status_code=303, fetch_redirect_response=False)
         self.assertEqual(self.cart(), {})
-        self.assertIn("Thanks! Order #42 has been placed.", self.messages(response))
+        self.assertEqual(self.messages(response), [])
 
     def test_success_forgets_the_picked_address(self):
         self.log_in()
@@ -304,7 +305,7 @@ class CartAddressTests(StorefrontTestCase):
 
     def test_lists_addresses_with_the_default_badge(self):
         self.log_in()
-        self.fill_cart({1: 1})
+        self.fill_cart({1: 2})
         self.api.list_addresses.return_value = [
             address(1, is_default=True),
             address(2, label="other", custom_label="Mom's house", label_display="Mom's house", country_display="Singapore"),
@@ -318,16 +319,19 @@ class CartAddressTests(StorefrontTestCase):
         self.assertContains(response, "Singapore")
         self.assertContains(response, "Manage addresses")
         self.assertContains(response, '<details class="add-address">')
-        self.assertContains(response, '<button class="button" type="submit" form="checkout-form">Place order</button>')
+        self.assertContains(
+            response,
+            '<button id="place-order" class="button" type="submit" form="checkout-form" aria-describedby="pay-hint">Place order</button>',
+        )
 
     def test_no_addresses_disables_place_order_and_opens_the_add_form(self):
         self.log_in({**CUSTOMER, "full_name": "Alice Cruz"})
-        self.fill_cart({1: 1})
+        self.fill_cart({1: 2})
 
         response = self.client.get("/shop/cart/")
 
         self.assertContains(response, '<p id="no-address-hint" class="muted">Add a delivery address to place your order.</p>')
-        self.assertContains(response, 'form="checkout-form" disabled aria-describedby="no-address-hint"')
+        self.assertContains(response, 'form="checkout-form" disabled aria-describedby="no-address-hint pay-hint"')
         self.assertContains(response, '<details class="add-address" open>')
         self.assertNotContains(response, "Manage addresses")
         form = response.context["address_form"]
