@@ -5,7 +5,17 @@ from store.models import DeliveryAddress, Order
 
 from .factories import make_address, make_order, make_product, make_user
 
-MANAGEMENT_FORM = {"items-TOTAL_FORMS": "0", "items-INITIAL_FORMS": "0", "items-MIN_NUM_FORMS": "0", "items-MAX_NUM_FORMS": "1000"}
+# One management form per inline on the order page: its items, then its payments.
+MANAGEMENT_FORM = {
+    "items-TOTAL_FORMS": "0",
+    "items-INITIAL_FORMS": "0",
+    "items-MIN_NUM_FORMS": "0",
+    "items-MAX_NUM_FORMS": "1000",
+    "payments-TOTAL_FORMS": "0",
+    "payments-INITIAL_FORMS": "0",
+    "payments-MIN_NUM_FORMS": "0",
+    "payments-MAX_NUM_FORMS": "1000",
+}
 
 
 class AdminTestCase(TestCase):

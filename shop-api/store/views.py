@@ -9,6 +9,8 @@ from rest_framework.views import APIView
 
 from .addresses import create_address, delete_address, update_address
 from .models import Category, DeliveryAddress, Order, Product
+from .payments import check_payment, get_gateway, start_payment
+from .paymongo import MINIMUM_AMOUNT
 from .permissions import IsStaffOrReadOnly
 from .serializers import (
     CategorySerializer,
@@ -139,9 +141,11 @@ class OrderViewSet(
     """Orders. Customers see their own; staff see all."""
 
     permission_classes = [permissions.IsAuthenticated]
+    # Per user, on the pay and payment/check actions only, which name ScopedRateThrottle themselves.
+    throttle_scope = "payments"
 
     def get_queryset(self) -> QuerySet[Order]:
-        queryset = Order.objects.select_related("user").prefetch_related("items__product")
+        queryset = Order.objects.select_related("user").prefetch_related("items__product", "payments")
         if self.request.user.is_staff:
             return queryset
         return queryset.filter(user=self.request.user)
@@ -153,12 +157,36 @@ class OrderViewSet(
         serializer = OrderCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         lines = [(line["product"], line["quantity"]) for line in serializer.validated_data["items"]]
-        order = place_order(request.user, lines, serializer.validated_data.get("delivery_address"))
+        # While payment is on, an order too small to be paid online can't be placed.
+        minimum_total = MINIMUM_AMOUNT if get_gateway() is not None else None
+        order = place_order(
+            request.user, lines, serializer.validated_data.get("delivery_address"), minimum_total=minimum_total
+        )
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request: Request, pk: str | None = None) -> Response:
-        order = cancel_order(self.get_object())
+        order = cancel_order(self.get_object(), get_gateway())
+        order = self.get_queryset().get(pk=order.pk)
+        return Response(OrderSerializer(order).data)
+
+    @action(detail=True, methods=["post"], throttle_classes=[ScopedRateThrottle])
+    def pay(self, request: Request, pk: str | None = None) -> Response:
+        """Start paying for the caller's own pending order: {"checkout_url"} to send the shopper to."""
+        checkout_url = start_payment(self.get_object(), request.user, get_gateway())
+        return Response({"checkout_url": checkout_url}, status=status.HTTP_201_CREATED)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="payment/check",
+        url_name="payment-check",
+        throttle_classes=[ScopedRateThrottle],
+    )
+    def payment_check(self, request: Request, pk: str | None = None) -> Response:
+        """Ask PayMongo about the order's unpaid sessions, record the answers, and return the order."""
+        order = self.get_object()
+        check_payment(order, get_gateway())
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data)

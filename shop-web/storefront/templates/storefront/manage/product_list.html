@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load shop_format %}
 {% block title %}Manage products · Offsure Shop{% endblock %}
 {% block content %}
   <div class="page-head">
@@ -18,7 +19,7 @@
             <tr>
               <td><a href="{% url 'storefront:product_detail' product.id %}">{{ product.name }}</a></td>
               <td>{{ product.category_name|default:"—" }}</td>
-              <td class="num">${{ product.price }}</td>
+              <td class="num">{{ product.price|money }}</td>
               <td class="num">{{ product.stock }}</td>
               <td>{% if product.is_active %}Yes{% else %}<span class="muted">No</span>{% endif %}</td>
               <td class="actions">

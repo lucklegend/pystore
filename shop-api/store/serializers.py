@@ -1,7 +1,8 @@
+from django.conf import settings
 from django_countries import countries
 from rest_framework import serializers
 
-from .models import Category, DeliveryAddress, Order, OrderItem, Product
+from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -91,16 +92,46 @@ class OrderItemSerializer(serializers.ModelSerializer):
         fields = ["id", "product", "product_name", "quantity", "unit_price", "subtotal"]
 
 
+class PaymentSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Payment
+        fields = ["status", "method", "paid_at"]
+
+
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     total = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     username = serializers.CharField(source="user.username", read_only=True)
     # The frozen copy from checkout, or null on orders placed before addresses existed.
     shipping_address = serializers.DictField(read_only=True)
+    currency = serializers.SerializerMethodField()
+    # Null unless the order is pending.
+    pay_by = serializers.DateTimeField(read_only=True)
+    # The newest checkout session's outcome, or null if payment was never started.
+    payment = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = ["id", "username", "status", "created_at", "items", "total", "shipping_address"]
+        fields = [
+            "id",
+            "username",
+            "status",
+            "created_at",
+            "items",
+            "total",
+            "shipping_address",
+            "currency",
+            "pay_by",
+            "payment",
+        ]
+
+    def get_currency(self, order: Order) -> str:
+        return settings.SHOP_CURRENCY
+
+    def get_payment(self, order: Order) -> dict | None:
+        # all() rather than first(), so the prefetched payments serve it without another query.
+        newest = next(iter(order.payments.all()), None)
+        return PaymentSummarySerializer(newest).data if newest is not None else None
 
 
 class OrderLineSerializer(serializers.Serializer):
