@@ -35,14 +35,18 @@ def see_other(url: str) -> HttpResponse:
     return response
 
 
+def order_url(order_id: int) -> str:
+    return reverse("storefront:order_detail", kwargs={"order_id": order_id})
+
+
 def see_other_order(order_id: int) -> HttpResponse:
-    return see_other(reverse("storefront:order_detail", kwargs={"order_id": order_id}))
+    return see_other(order_url(order_id))
 
 
-def login_then_order(request: HttpRequest, order_id: int, message: str) -> HttpResponse:
-    """Send a shopper to log in and then back to the order page. The POST-only action URL can't take a GET."""
+def login_then(request: HttpRequest, next_url: str, message: str) -> HttpResponse:
+    """Send a shopper to log in and then on to next_url. The POST-only action URL can't take a GET."""
     messages.info(request, message)
-    query = urlencode({"next": reverse("storefront:order_detail", kwargs={"order_id": order_id})})
+    query = urlencode({"next": next_url})
     return redirect(f"{reverse('storefront:login')}?{query}")
 
 
@@ -191,10 +195,7 @@ def cart_detail(request: HttpRequest) -> HttpResponse:
 @require_POST
 def cart_address_add(request: HttpRequest) -> HttpResponse:
     if not request.shop_user:
-        # This view is POST-only, so send them back to the cart after login, not here.
-        messages.info(request, "Please log in to continue.")
-        query = urlencode({"next": reverse("storefront:cart")})
-        return redirect(f"{reverse('storefront:login')}?{query}")
+        return login_then(request, reverse("storefront:cart"), "Please log in to continue.")
     form = AddressForm(request.POST, countries=country_choices(request.public_api))
     if form.is_valid():
         try:
@@ -238,10 +239,7 @@ def cart_remove(request: HttpRequest, product_id: int) -> HttpResponse:
 @require_POST
 def checkout(request: HttpRequest) -> HttpResponse:
     if not request.shop_user:
-        # Checkout is POST-only, so send them back to the cart after login, not here.
-        messages.info(request, "Please log in to check out. Your cart is saved.")
-        query = urlencode({"next": reverse("storefront:cart")})
-        return redirect(f"{reverse('storefront:login')}?{query}")
+        return login_then(request, reverse("storefront:cart"), "Please log in to check out. Your cart is saved.")
     cart = Cart(request.session)
     if not cart.lines:
         messages.info(request, "Your cart is empty.")
@@ -303,13 +301,13 @@ def order_detail(request: HttpRequest, order_id: int) -> HttpResponse:
 @require_POST
 def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
     if not request.shop_user:
-        return login_then_order(request, order_id, "Please log in to continue.")
+        return login_then(request, order_url(order_id), "Please log in to continue.")
     try:
         request.shop_api.cancel_order(order_id)
     except ApiError as error:
         if error.status == 401:
             sign_out(request.session)
-            return login_then_order(request, order_id, "Your session has expired. Please log in again.")
+            return login_then(request, order_url(order_id), "Your session has expired. Please log in again.")
         if error.status != 400:
             raise
         messages.error(request, error.message)
@@ -321,13 +319,13 @@ def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
 @require_POST
 def order_pay(request: HttpRequest, order_id: int) -> HttpResponse:
     if not request.shop_user:
-        return login_then_order(request, order_id, "Please log in to continue.")
+        return login_then(request, order_url(order_id), "Please log in to continue.")
     try:
         checkout_url = https_checkout_url(request.shop_api.start_payment(order_id))
     except ApiError as error:
         if error.status == 401:
             sign_out(request.session)
-            return login_then_order(request, order_id, "Your session has expired. Please log in again.")
+            return login_then(request, order_url(order_id), "Your session has expired. Please log in again.")
         if error.status == 404:
             raise
         if error.status == 400:
