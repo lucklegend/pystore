@@ -124,12 +124,11 @@ ngrok http 8001
 
 The webhook only tells shop-api which session to look at. The order is marked paid only after shop-api asks PayMongo about that session, so a forged call can't pay an order. Any other tunnel works the same way.
 
-**Unpaid orders expire.** A pending order holds its stock, so `expire_unpaid_orders` cancels each one older than `UNPAID_ORDER_HOURS` (default 24) and gives the stock back. For each it first asks PayMongo about the order's unpaid sessions, including ones already recorded expired: an order found paid is marked paid (the webhook may never have arrived), and the rest have their sessions expired and are cancelled. It works with payment off too. It is not a check on read, because an order nobody opens would never be released.
+**Unpaid orders expire.** A pending order holds its stock, so `expire_unpaid_orders` cancels each one older than `UNPAID_ORDER_HOURS` (default 24, at least 1) and gives the stock back. That is the same deadline past which Pay now is refused and that the order page shows as "Pay by", so set `UNPAID_ORDER_HOURS` in `shop-api/.env`, which the server and the job both read, rather than in one process's environment. A value in a process's environment overrides `.env` for that process only. For each order it first asks PayMongo about the order's unpaid sessions, including ones already recorded expired: an order found paid is marked paid (the webhook may never have arrived), and the rest have their sessions expired and are cancelled. With payment off it can't ask, so it cancels only orders with no open PayMongo session and leaves the rest pending, then exits non-zero: their stock stays out of sale until the job has a key. It prints each order's outcome as it goes, and passes by an order that fails with an error, then exits non-zero so the scheduler shows the failure. It is not a check on read, because an order nobody opens would never be released.
 
 ```powershell
 .\.venv\Scripts\python manage.py expire_unpaid_orders --dry-run   # list what it would cancel
 .\.venv\Scripts\python manage.py expire_unpaid_orders             # cancel them
-.\.venv\Scripts\python manage.py expire_unpaid_orders --hours 48  # override UNPAID_ORDER_HOURS for this run
 ```
 
 Run it every 15 minutes or so. Windows Task Scheduler (adjust the paths):
@@ -138,13 +137,13 @@ Run it every 15 minutes or so. Windows Task Scheduler (adjust the paths):
 schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders" /TR "C:\path\to\shop-api\.venv\Scripts\python.exe C:\path\to\shop-api\manage.py expire_unpaid_orders"
 ```
 
-Task Scheduler starts the command in the wrong folder unless you set "Start in" to the `shop-api` folder in the task's Action, which `.env` needs to be found. cron:
+The job finds `shop-api/.env` from its own install folder, so it doesn't matter which folder the scheduler starts it in. cron:
 
 ```
 */15 * * * * cd /srv/shop-api && .venv/bin/python manage.py expire_unpaid_orders
 ```
 
-An order whose PayMongo session can't be checked is left pending and tried again on the next run, and the command prints why. Either PayMongo didn't respond, or the shop is running on a test key and the order has an unpaid live-mode payment, which a test key can neither check nor close. In the second case, put the live key back and let the next run handle it. Don't cancel the order by changing its status in `/admin/`: that returns the stock while a live payment can still land.
+An order whose PayMongo session can't be checked is left pending and tried again on the next run, and the command prints why. Either PayMongo didn't respond, the job found no secret key (payment is off, or the key is set in the server's environment but not in `shop-api/.env`), or the shop is running on a test key and the order has an unpaid live-mode payment, which a test key can neither check nor close. In the last two cases, give the job the shop's key (the live one, in the last case) and let the next run handle it. Don't cancel the order by changing its status in `/admin/`: that returns the stock while a live payment can still land.
 
 **Refunds are manual.** The shop has no refund feature. To refund, use the PayMongo dashboard. Money can land on an order that is already cancelled, for example when the shopper paid just as the order was cancelled, or on a session the shop had already recorded expired. Such a payment is recorded as paid with `needs_refund` set. In `/admin/`, open Orders and use the **needs refund** filter to find them, and refund each in the dashboard. Then open the order, untick **Needs refund** on that payment in the Payments section, and save: the order leaves the filter. The tick box is the only thing on a payment staff can change, and it can only be cleared, not set. Staff who cancel a paid order in `/admin/` refund it in the dashboard too.
 
@@ -165,7 +164,7 @@ An order whose PayMongo session can't be checked is left pending and tried again
 | `PAYMONGO_WEBHOOK_SECRET` | empty, so every webhook is refused. Also read from `shop-api/.env` |
 | `PAYMONGO_API_URL` | `https://api.paymongo.com/v1`. Must start with `https://`, or the server refuses to start |
 | `PAYMONGO_ALLOW_TEST_MODE` | `0`. Set `1` to allow a test key (`sk_test_…`) when `DJANGO_DEBUG=0`; without it the server refuses to start with one |
-| `UNPAID_ORDER_HOURS` | `24`. How long a pending order may stay unpaid |
+| `UNPAID_ORDER_HOURS` | `24`, at least 1. How long a pending order may stay unpaid, for both Pay now and `expire_unpaid_orders`. Also read from `shop-api/.env`, the place to set it |
 | `LEGACY_CMS_DATABASE` | `legacy_cms.sqlite3` next to `manage.py` (import input only) |
 
 `requirements.txt` pins `djangorestframework>=3.18.2,<3.19`.

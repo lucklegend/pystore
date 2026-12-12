@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from .addresses import create_address, delete_address, update_address
 from .models import Category, DeliveryAddress, Order, Product
-from .payments import check_payment, get_gateway, start_payment
+from .payments import check_payment, get_gateway, payments_enabled, start_payment
 from .paymongo import MINIMUM_AMOUNT
 from .permissions import IsStaffOrReadOnly
 from .serializers import (
@@ -158,7 +158,7 @@ class OrderViewSet(
         serializer.is_valid(raise_exception=True)
         lines = [(line["product"], line["quantity"]) for line in serializer.validated_data["items"]]
         # While payment is on, an order too small to be paid online can't be placed.
-        minimum_total = MINIMUM_AMOUNT if get_gateway() is not None else None
+        minimum_total = MINIMUM_AMOUNT if payments_enabled() else None
         order = place_order(
             request.user, lines, serializer.validated_data.get("delivery_address"), minimum_total=minimum_total
         )

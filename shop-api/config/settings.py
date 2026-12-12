@@ -41,8 +41,12 @@ if not PAYMONGO_API_URL.startswith("https://"):
 PAYMONGO_ALLOW_TEST_MODE = os.environ.get("PAYMONGO_ALLOW_TEST_MODE", "0") == "1"
 # Every price in the shop is in this currency, and it is the only one PayMongo charges in.
 SHOP_CURRENCY = "PHP"
-# A pending order is cancelled, and its stock returned, this long after it was placed.
-UNPAID_ORDER_HOURS = int(os.environ.get("UNPAID_ORDER_HOURS", "24"))
+# A pending order can be paid for this long after it was placed. Then expire_unpaid_orders cancels it
+# and returns its stock. The one source of that deadline, for both. Like the keys, also read from .env,
+# the one file the server and the scheduled job are both known to read.
+UNPAID_ORDER_HOURS = int(os.environ.get("UNPAID_ORDER_HOURS") or _env_file.get("UNPAID_ORDER_HOURS", "24"))
+if UNPAID_ORDER_HOURS < 1:
+    raise ImproperlyConfigured("UNPAID_ORDER_HOURS must be at least 1.")
 
 if not DEBUG:
     for _name, _value, _dev_default in (
@@ -110,6 +114,8 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "config.urls"
+# Turns payment off for the test suite, whatever the environment or .env holds.
+TEST_RUNNER = "config.runner.PaymentOffTestRunner"
 
 TEMPLATES = [
     {

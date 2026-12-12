@@ -10,6 +10,8 @@ import hashlib
 import hmac
 import json
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
@@ -26,8 +28,12 @@ SIGNATURE_HEADER = "Paymongo-Signature"
 PAID_EVENT = "checkout_session.payment.paid"
 # A signed webhook older or newer than this is refused, so a captured one can't be replayed for long.
 SIGNATURE_TOLERANCE_SECONDS = 5 * 60
-# Below shop-web's 5-second SHOP_API_TIMEOUT, so a slow PayMongo becomes our 503 rather than its timeout.
+# shop-web gives up on shop-api after its 5-second SHOP_API_TIMEOUT. A client given this as its budget spends
+# at most this long on all its calls together, however many a request makes, so a slow PayMongo becomes our
+# 503 rather than shop-web's timeout. A client without a budget gives each call this long.
 TIMEOUT_SECONDS = 4
+# Under a budget, the most of what is left that connecting may take.
+CONNECT_SECONDS = 1.0
 
 SessionStatus = Literal["open", "paid", "expired"]
 
@@ -78,13 +84,24 @@ def is_live_key(secret_key: str) -> bool:
 class PayMongoClient:
     """Checkout Sessions, called with the secret key. The HTTP session is passed in, so tests can fake it."""
 
-    def __init__(self, secret_key: str, base_url: str, http: requests.Session) -> None:
+    def __init__(
+        self,
+        secret_key: str,
+        base_url: str,
+        http: requests.Session,
+        *,
+        budget: float | None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.http = http
         # Unverified: HTTP Basic auth, the secret key as the username and an empty password.
         self.auth = (secret_key, "")
         # The webhook signature to check follows the key's mode.
         self.live = is_live_key(secret_key)
+        self.clock = clock
+        # The clock reading at which the budget runs out, or None for no budget.
+        self.deadline = None if budget is None else clock() + budget
 
     def create_session(self, checkout: Checkout) -> SessionState:
         # Unverified: the endpoint and every attribute name, and amounts as integer centavos.
@@ -119,10 +136,9 @@ class PayMongoClient:
         return self.call("POST", f"/checkout_sessions/{quote(session_id, safe='')}/expire")
 
     def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> SessionState:
+        timeout = self.timeout(f"{method} {path}")
         try:
-            response = self.http.request(
-                method, self.base_url + path, json=body, auth=self.auth, timeout=TIMEOUT_SECONDS
-            )
+            response = self.http.request(method, self.base_url + path, json=body, auth=self.auth, timeout=timeout)
         except requests.RequestException as error:
             raise GatewayError(f"{method} {path}: {error}") from error
         if not response.ok:
@@ -133,6 +149,21 @@ class PayMongoClient:
         except ValueError as error:
             raise GatewayError(f"{method} {path}: the answer isn't JSON") from error
         return parse_session(data)
+
+    def timeout(self, what: str) -> float | tuple[float, float]:
+        """The next call's timeout: TIMEOUT_SECONDS, or under a budget what is left of it.
+
+        requests times connecting and waiting for the answer separately, so under a budget the two share
+        what is left, and a call answered in one piece ends within it. Connecting takes milliseconds while
+        PayMongo sends nothing until its work is done, so connecting gets a short share and the answer the rest.
+        """
+        if self.deadline is None:
+            return TIMEOUT_SECONDS
+        left = self.deadline - self.clock()
+        if left <= 0:
+            raise GatewayError(f"{what}: no time left for this request")
+        connect = min(CONNECT_SECONDS, left / 2)
+        return (connect, left - connect)
 
 
 def centavos(amount: Decimal) -> int:

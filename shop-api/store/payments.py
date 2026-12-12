@@ -13,11 +13,20 @@ import requests
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 from django.db import transaction
+from django.db.models import Case, QuerySet, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from .models import Order, Payment
-from .paymongo import MINIMUM_AMOUNT, Checkout, GatewayError, LineItem, PayMongoClient, SessionState
+from .paymongo import (
+    MINIMUM_AMOUNT,
+    TIMEOUT_SECONDS,
+    Checkout,
+    GatewayError,
+    LineItem,
+    PayMongoClient,
+    SessionState,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +56,22 @@ class PaymentUnavailable(APIException):
     default_code = "payment_unavailable"
 
 
-def get_gateway() -> Gateway | None:
-    """The PayMongo client for the configured secret key, or None when payment is off."""
-    if not settings.PAYMONGO_SECRET_KEY:
+def payments_enabled() -> bool:
+    """Whether a secret key is configured, which is what turns payment on."""
+    return bool(settings.PAYMONGO_SECRET_KEY)
+
+
+def get_gateway(*, budget: float | None = TIMEOUT_SECONDS) -> Gateway | None:
+    """The PayMongo client for the configured secret key, or None when payment is off.
+
+    Build one per request: `budget` is the time all of its calls share, counted from now. With None,
+    each call gets TIMEOUT_SECONDS.
+    """
+    if not payments_enabled():
         return None
-    return PayMongoClient(settings.PAYMONGO_SECRET_KEY, settings.PAYMONGO_API_URL, requests.Session())
+    return PayMongoClient(
+        settings.PAYMONGO_SECRET_KEY, settings.PAYMONGO_API_URL, requests.Session(), budget=budget
+    )
 
 
 def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway: Gateway | None) -> str:
@@ -72,12 +92,15 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
         raise ValidationError({"detail": BELOW_MINIMUM})
     if gateway is None:
         raise PaymentUnavailable()
+    if live_out_of_reach(order, gateway):
+        # The key can't see whether the live session was paid, so no second one is made beside it.
+        raise ValidationError({"detail": LIVE_IN_TEST_MODE})
 
-    for payment in order.payments.filter(status=Payment.Status.OPEN):
+    for payment in reachable_open_sessions(order, gateway):
         state = retrieve(gateway, payment.session_id)
         if state.status == "open":
             return state.checkout_url
-        record_session(payment, state)
+        record_session(payment, state, gateway)
         if state.status == "paid":
             raise ValidationError({"detail": NOT_PENDING})
 
@@ -100,8 +123,14 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
         logger.warning("Couldn't create a checkout session for order %s: %s", order.pk, error)
         raise PaymentUnavailable(GATEWAY_FAILED) from error
 
+    # Made before the lock, never under it: on SQLite the lock holds every write in the shop.
     with transaction.atomic():
         current = Order.objects.select_for_update().get(pk=order.pk)
+        still_pending = current.status == Order.Status.PENDING
+        # Made by another press since the loop above looked, seconds ago, so it is still open: no need to ask.
+        # The oldest is the winner every press converges on; a newer one may be a loser being closed right now.
+        made_meanwhile = reachable_open_sessions(current, gateway).order_by("created_at", "pk").first()
+        # Recorded even if it is to be closed, so a payment on it is found and flagged if closing fails.
         payment = Payment.objects.create(
             order=current,
             mode=gateway_mode(gateway),
@@ -110,11 +139,14 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
             amount=total,
             currency=checkout.currency,
         )
-        still_pending = current.status == Order.Status.PENDING
     if not still_pending:
         # Cancelled or paid while the session was being made: close it so it can't take money.
         close_session(payment, gateway)
         raise ValidationError({"detail": NOT_PENDING})
+    if made_meanwhile is not None:
+        # Another press won: both shoppers get its session, and this one is closed.
+        close_session(payment, gateway)
+        return made_meanwhile.checkout_url
     return state.checkout_url
 
 
@@ -132,10 +164,29 @@ def check_payment(order: Order, gateway: Gateway | None) -> None:
         if unpaid.filter(status=Payment.Status.OPEN).exists():
             raise PaymentUnavailable()
         return
-    for payment in unpaid.filter(mode=gateway_mode(gateway)):
-        record_session(payment, retrieve(gateway, payment.session_id))
+    for payment in sessions_to_check(unpaid.filter(mode=gateway_mode(gateway))):
+        try:
+            state = retrieve(gateway, payment.session_id)
+        except PaymentUnavailable:
+            if Order.objects.filter(pk=order.pk, status=Order.Status.PAID).exists():
+                # The shopper's payment is recorded. Money on a session left unasked is still
+                # reported by the webhook, which takes expired sessions too.
+                logger.info("Order %s is paid; stopped checking its other sessions", order.pk)
+                return
+            raise
+        record_session(payment, state, gateway)
     if live_out_of_reach(order, gateway):
         raise PaymentUnavailable(LIVE_IN_TEST_MODE)
+
+
+def sessions_to_check(payments: QuerySet[Payment]) -> QuerySet[Payment]:
+    """Open sessions first, oldest first, then the expired ones.
+
+    After a double press the oldest open session is the one every press was given, so the one most
+    likely paid is asked about before the time budget goes on sessions that were closed.
+    """
+    still_open = Case(When(status=Payment.Status.OPEN, then=Value(0)), default=Value(1))
+    return payments.order_by(still_open, "created_at", "pk")
 
 
 def confirm_session(session_id: str, gateway: Gateway) -> None:
@@ -145,23 +196,23 @@ def confirm_session(session_id: str, gateway: Gateway) -> None:
     """
     payment = Payment.objects.filter(session_id=session_id).exclude(status=Payment.Status.PAID).first()
     if payment is not None:
-        record_session(payment, retrieve(gateway, payment.session_id))
+        record_session(payment, retrieve(gateway, payment.session_id), gateway)
 
 
 def close_open_sessions(order: Order, gateway: Gateway | None) -> bool:
     """Expire the order's open sessions at the gateway, so nothing more can be paid on them.
 
     Returns True if one turned out to be paid already, which records the payment. With no gateway,
-    or for a session the gateway can't be asked about, nothing is closed: if it is paid later,
-    mark_paid flags the money for a refund. Under a test key, an unpaid live session (open or recorded
-    expired) is refused with a ValidationError before anything is closed, as check_payment refuses it,
-    since a payment on it would reach nothing that flags it.
+    or for a session the gateway can't be asked about (including once the gateway's budget is spent),
+    nothing is closed: if it is paid later, mark_paid flags the money for a refund. Under a test key,
+    an unpaid live session (open or recorded expired) is refused with a ValidationError before anything
+    is closed, as check_payment refuses it, since a payment on it would reach nothing that flags it.
     """
     if gateway is None:
         return False
     if live_out_of_reach(order, gateway):
         raise ValidationError({"detail": LIVE_IN_TEST_MODE})
-    states = [close_session(payment, gateway) for payment in order.payments.filter(status=Payment.Status.OPEN)]
+    states = [close_session(payment, gateway) for payment in reachable_open_sessions(order, gateway)]
     return any(state is not None and state.status == "paid" for state in states)
 
 
@@ -176,12 +227,26 @@ def close_session(payment: Payment, gateway: Gateway) -> SessionState | None:
         except GatewayError as error:
             logger.warning("Couldn't expire checkout session %s: %s; then %s", payment.session_id, expire_error, error)
             return None
-    record_session(payment, state)
+    record_session(payment, state, gateway)
     return state
 
 
 def gateway_mode(gateway: Gateway) -> Payment.Mode:
     return Payment.Mode.LIVE if gateway.live else Payment.Mode.TEST
+
+
+def reachable_open_sessions(order: Order, gateway: Gateway) -> QuerySet[Payment]:
+    """The order's open sessions in the key's mode, the only ones the key can ask about or close.
+
+    Under a live key, the order's open test sessions are first recorded expired: they hold no money,
+    and a live key can neither see nor close them. Under a test key, live sessions are left as they
+    are, for live_out_of_reach to refuse.
+    """
+    if gateway.live:
+        order.payments.filter(status=Payment.Status.OPEN, mode=Payment.Mode.TEST).update(
+            status=Payment.Status.EXPIRED
+        )
+    return order.payments.filter(status=Payment.Status.OPEN, mode=gateway_mode(gateway))
 
 
 def live_out_of_reach(order: Order, gateway: Gateway) -> bool:
@@ -205,34 +270,44 @@ def retrieve(gateway: Gateway, session_id: str) -> SessionState:
         raise PaymentUnavailable(GATEWAY_FAILED) from error
 
 
-def record_session(payment: Payment, state: SessionState) -> None:
-    """Store what the gateway said about a session. An open session changes nothing."""
+def record_session(payment: Payment, state: SessionState, gateway: Gateway) -> None:
+    """Store what the gateway said about a session. An open session changes nothing.
+
+    A payment that pays the order closes the order's other open sessions, so a second checkout page
+    can't take money too. One that can't be closed stays open, and money paid on it later is flagged
+    for a refund by mark_paid.
+    """
     if state.status == "paid":
-        mark_paid(payment, state)
+        if mark_paid(payment, state):
+            for other in reachable_open_sessions(payment.order, gateway).exclude(pk=payment.pk):
+                close_session(other, gateway)
     elif state.status == "expired":
         # Conditional, so a payment recorded as paid meanwhile is never turned back.
         Payment.objects.filter(pk=payment.pk, status=Payment.Status.OPEN).update(status=Payment.Status.EXPIRED)
 
 
-def mark_paid(payment: Payment, state: SessionState) -> None:
+def mark_paid(payment: Payment, state: SessionState) -> bool:
     """Record the payment as paid, and its order too if the order is still pending.
 
     Money that reaches an order no longer pending (cancelled while the PayMongo page was open, or
     already paid through another session) stays recorded, with needs_refund set for staff to act on.
     Locks the order, then the payment, so a webhook and a return check landing together record it once.
+    Returns True if this call marked the order paid.
     """
     with transaction.atomic():
         order = Order.objects.select_for_update().get(pk=payment.order_id)
         current = Payment.objects.select_for_update().get(pk=payment.pk)
         if current.status == Payment.Status.PAID:
-            return
+            return False
         current.status = Payment.Status.PAID
         current.method = state.method
         current.provider_payment_id = state.payment_id
         current.paid_at = timezone.now()
-        if order.status == Order.Status.PENDING:
+        order_paid = order.status == Order.Status.PENDING
+        if order_paid:
             order.status = Order.Status.PAID
             order.save(update_fields=["status"])
         else:
             current.needs_refund = True
         current.save()
+    return order_paid
