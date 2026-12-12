@@ -196,15 +196,19 @@ class SaveNameTests(StorefrontTestCase):
 class NavigationTests(StorefrontTestCase):
     LINK = 'href="/account/">Account</a>'
 
-    def test_signed_in_shoppers_and_staff_see_the_link_after_addresses(self):
+    def test_signed_in_shoppers_and_staff_see_account_addresses_and_log_out_in_the_menu(self):
         for user in (CUSTOMER, STAFF):
             with self.subTest(user=user["username"]):
                 self.log_in(user)
 
                 content = self.client.get("/shop/").content.decode()
+                menu = content[content.index('id="account-menu"'):]
 
-                self.assertIn(self.LINK, content)
-                self.assertLess(content.index('href="/account/addresses/">Addresses</a>'), content.index(self.LINK))
+                self.assertLess(
+                    menu.index(self.LINK),
+                    menu.index('href="/account/addresses/">Addresses</a>'),
+                )
+                self.assertLess(menu.index('href="/account/addresses/">Addresses</a>'), menu.index("Log out"))
 
     def test_visitors_do_not(self):
         self.assertNotContains(self.client.get("/shop/"), self.LINK)

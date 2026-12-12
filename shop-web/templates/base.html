@@ -17,8 +17,6 @@
         {% endfor %}
         {% if shop_user %}
           <li><a href="{% url 'storefront:order_list' %}">Orders</a></li>
-          <li><a href="{% url 'storefront:address_list' %}">Addresses</a></li>
-          <li><a href="{% url 'storefront:account' %}">Account</a></li>
           {% if shop_user.is_staff %}<li><a href="{% url 'storefront:manage_products' %}">Manage</a></li>
             <li><a href="{{ cms_url }}">CMS</a></li>{% endif %}
         {% endif %}
@@ -26,10 +24,20 @@
       <div class="nav-actions">
         <a class="cart-link" href="{% url 'storefront:cart' %}">Cart{% if cart_count %} <span class="badge">{{ cart_count }}</span>{% endif %}</a>
         {% if shop_user %}
-          <span class="muted">Hi, {{ shop_user.username }}</span>
-          <form method="post" action="{% url 'storefront:logout' %}" class="inline">
-            {% csrf_token %}<button class="link-button" type="submit">Log out</button>
-          </form>
+          <button class="account-toggle" type="button" popovertarget="account-menu">
+            Hi, {{ shop_user.username }}<span class="caret" aria-hidden="true"></span>
+          </button>
+          <div id="account-menu" class="account-menu" popover>
+            <ul>
+              <li><a href="{% url 'storefront:account' %}">Account</a></li>
+              <li><a href="{% url 'storefront:address_list' %}">Addresses</a></li>
+              <li class="account-menu-end">
+                <form method="post" action="{% url 'storefront:logout' %}">
+                  {% csrf_token %}<button type="submit">Log out</button>
+                </form>
+              </li>
+            </ul>
+          </div>
         {% else %}
           <a href="{% url 'storefront:login' %}">Log in</a>
           <a class="button small" href="{% url 'storefront:register' %}">Sign up</a>
