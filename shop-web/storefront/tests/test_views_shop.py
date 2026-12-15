@@ -1,8 +1,12 @@
+from datetime import timedelta
 from decimal import Decimal
 
-from storefront.api import ApiError
+from django.test import SimpleTestCase
 
-from .helpers import CUSTOMER, STAFF, StorefrontTestCase, address, order, page, product
+from storefront.api import ApiError
+from storefront.templatetags.shop_format import parse_instant
+
+from .helpers import CHECKOUT_URL, CUSTOMER, STAFF, StorefrontTestCase, address, order, page, product
 
 NEW_ADDRESS = {
     "label": "office",
@@ -196,9 +200,10 @@ class CheckoutTests(StorefrontTestCase):
         response = self.client.post("/shop/checkout/", {"delivery_address": "5"})
 
         self.api.create_order.assert_called_once_with({1: 2, 3: 1}, 5)
-        self.assertRedirects(response, "/shop/orders/42/", fetch_redirect_response=False)
+        self.api.start_payment.assert_called_once_with(42)
+        self.assertRedirects(response, CHECKOUT_URL, status_code=303, fetch_redirect_response=False)
         self.assertEqual(self.cart(), {})
-        self.assertIn("Thanks! Order #42 has been placed.", self.messages(response))
+        self.assertEqual(self.messages(response), [])
 
     def test_success_forgets_the_picked_address(self):
         self.log_in()
@@ -304,7 +309,7 @@ class CartAddressTests(StorefrontTestCase):
 
     def test_lists_addresses_with_the_default_badge(self):
         self.log_in()
-        self.fill_cart({1: 1})
+        self.fill_cart({1: 2})
         self.api.list_addresses.return_value = [
             address(1, is_default=True),
             address(2, label="other", custom_label="Mom's house", label_display="Mom's house", country_display="Singapore"),
@@ -318,16 +323,19 @@ class CartAddressTests(StorefrontTestCase):
         self.assertContains(response, "Singapore")
         self.assertContains(response, "Manage addresses")
         self.assertContains(response, '<details class="add-address">')
-        self.assertContains(response, '<button class="button" type="submit" form="checkout-form">Place order</button>')
+        self.assertContains(
+            response,
+            '<button id="place-order" class="button" type="submit" form="checkout-form" aria-describedby="pay-hint">Place order</button>',
+        )
 
     def test_no_addresses_disables_place_order_and_opens_the_add_form(self):
         self.log_in({**CUSTOMER, "full_name": "Alice Cruz"})
-        self.fill_cart({1: 1})
+        self.fill_cart({1: 2})
 
         response = self.client.get("/shop/cart/")
 
         self.assertContains(response, '<p id="no-address-hint" class="muted">Add a delivery address to place your order.</p>')
-        self.assertContains(response, 'form="checkout-form" disabled aria-describedby="no-address-hint"')
+        self.assertContains(response, 'form="checkout-form" disabled aria-describedby="no-address-hint pay-hint"')
         self.assertContains(response, '<details class="add-address" open>')
         self.assertNotContains(response, "Manage addresses")
         form = response.context["address_form"]
@@ -520,3 +528,29 @@ class OrderViewTests(StorefrontTestCase):
         self.assertEqual(self.client.get("/shop/orders/7/cancel/").status_code, 405)
         self.assertEqual(self.client.post("/shop/orders/7/cancel/").status_code, 302)
         self.api.cancel_order.assert_not_called()
+
+    def test_cancel_and_pay_send_a_logged_out_shopper_back_to_the_order_page(self):
+        for action in ("cancel", "pay"):
+            response = self.client.post(f"/shop/orders/7/{action}/")
+
+            self.assertRedirects(response, "/account/login/?next=%2Fshop%2Forders%2F7%2F", fetch_redirect_response=False)
+
+    def test_cancel_and_pay_send_an_expired_token_back_to_the_order_page(self):
+        self.log_in()
+        self.api.cancel_order.side_effect = ApiError(401, {})
+        self.api.start_payment.side_effect = ApiError(401, {})
+
+        for action in ("cancel", "pay"):
+            response = self.client.post(f"/shop/orders/7/{action}/")
+
+            self.assertRedirects(response, "/account/login/?next=%2Fshop%2Forders%2F7%2F", fetch_redirect_response=False)
+            self.log_in()
+
+
+class ParseInstantTests(SimpleTestCase):
+    def test_a_trailing_z_is_utc(self):
+        self.assertEqual(parse_instant("2026-12-13T03:04:05.123456Z").utcoffset(), timedelta(0))
+
+    def test_bad_input_is_none(self):
+        for value in (None, "", "soon", "2026-13-45T00:00:00Z"):
+            self.assertIsNone(parse_instant(value))

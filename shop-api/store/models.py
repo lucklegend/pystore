@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -177,6 +178,13 @@ class Order(models.Model):
     def total(self) -> Decimal:
         return sum((item.subtotal for item in self.items.all()), Decimal("0.00"))
 
+    @property
+    def pay_by(self) -> datetime | None:
+        """When a pending order is cancelled for want of payment, or None once it isn't pending."""
+        if self.status != self.Status.PENDING:
+            return None
+        return self.created_at + timedelta(hours=settings.UNPAID_ORDER_HOURS)
+
 
 class OrderItem(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
@@ -191,3 +199,52 @@ class OrderItem(models.Model):
     @property
     def subtotal(self) -> Decimal:
         return self.unit_price * self.quantity
+
+
+class Payment(models.Model):
+    """One checkout session at the payment provider, made to pay one order.
+
+    The order's own status stays what shipping goes by. store.payments sets it to paid, and only
+    after asking the provider with the secret key.
+    """
+
+    class Provider(models.TextChoices):
+        PAYMONGO = "paymongo", "PayMongo"
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        PAID = "paid", "Paid"
+        EXPIRED = "expired", "Expired"
+
+    class Method(models.TextChoices):
+        CARD = "card", "Card"
+        GCASH = "gcash", "GCash"
+        PAYMAYA = "paymaya", "Maya"
+
+    class Mode(models.TextChoices):
+        TEST = "test", "Test"
+        LIVE = "live", "Live"
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
+    provider = models.CharField(max_length=20, choices=Provider.choices, default=Provider.PAYMONGO)
+    # The secret key's mode when the session was made. A test-mode payment took no real money.
+    mode = models.CharField(max_length=4, choices=Mode.choices)
+    session_id = models.CharField(max_length=100, unique=True)
+    # Kept so a session that is still open can be offered again rather than replaced.
+    checkout_url = models.URLField(max_length=500)
+    # The order's total when the session was made, in `currency`.
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    method = models.CharField(max_length=20, choices=Method.choices, blank=True)
+    provider_payment_id = models.CharField(max_length=100, blank=True)
+    # Money arrived for an order that was no longer pending. Staff refund it from the provider's dashboard.
+    needs_refund = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.get_provider_display()} {self.session_id} ({self.get_status_display()})"

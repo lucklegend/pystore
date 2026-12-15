@@ -8,6 +8,9 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.env_file import read_env_file
+from store.paymongo import is_live_key
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 DEV_SECRET_KEY = "dev-only-insecure-api-key-change-me"
@@ -24,6 +27,36 @@ SHOP_API_PUBLIC_URL = os.environ.get("SHOP_API_PUBLIC_URL", "http://127.0.0.1:80
 SSO_CLIENT_SECRET = os.environ.get("SSO_CLIENT_SECRET", DEV_SSO_CLIENT_SECRET)
 SSO_CODE_TTL_SECONDS = int(os.environ.get("SSO_CODE_TTL_SECONDS", "60"))
 
+# PayMongo keys: from the environment, else the git-ignored .env. There is no committed default:
+# with no secret key, payment is off. An sk_test_ key is test mode and an sk_live_ key is live.
+_env_file = read_env_file(BASE_DIR / ".env")
+
+
+def _env_or_file(name: str, default: str) -> str:
+    """A variable set in the environment wins over .env, even when set empty: PAYMONGO_SECRET_KEY= turns payment off."""
+    if name in os.environ:
+        return os.environ[name]
+    return _env_file.get(name, default)
+
+
+PAYMONGO_SECRET_KEY = _env_or_file("PAYMONGO_SECRET_KEY", "")
+PAYMONGO_WEBHOOK_SECRET = _env_or_file("PAYMONGO_WEBHOOK_SECRET", "")
+PAYMONGO_API_URL = os.environ.get("PAYMONGO_API_URL", "https://api.paymongo.com/v1").rstrip("/")
+# Every call to this URL carries the secret key, so it is never sent over plain HTTP.
+if not PAYMONGO_API_URL.startswith("https://"):
+    raise ImproperlyConfigured("PAYMONGO_API_URL must start with https://.")
+# With DJANGO_DEBUG off a test key is refused unless this is 1, since anyone could then "pay" with
+# PayMongo's published test cards. Switching to a live key needs no other change.
+PAYMONGO_ALLOW_TEST_MODE = os.environ.get("PAYMONGO_ALLOW_TEST_MODE", "0") == "1"
+# Every price in the shop is in this currency, and it is the only one PayMongo charges in.
+SHOP_CURRENCY = "PHP"
+# A pending order can be paid for this long after it was placed. Then expire_unpaid_orders cancels it
+# and returns its stock. The one source of that deadline, for both. Like the keys, also read from .env,
+# the one file the server and the scheduled job are both known to read.
+UNPAID_ORDER_HOURS = int(_env_or_file("UNPAID_ORDER_HOURS", "24") or "24")
+if UNPAID_ORDER_HOURS < 1:
+    raise ImproperlyConfigured("UNPAID_ORDER_HOURS must be at least 1.")
+
 if not DEBUG:
     for _name, _value, _dev_default in (
         ("DJANGO_SECRET_KEY", SECRET_KEY, DEV_SECRET_KEY),
@@ -31,6 +64,11 @@ if not DEBUG:
     ):
         if not _value or _value == _dev_default:
             raise ImproperlyConfigured(f"{_name} must be set to a non-default value when DJANGO_DEBUG is off.")
+    if PAYMONGO_SECRET_KEY and not is_live_key(PAYMONGO_SECRET_KEY) and not PAYMONGO_ALLOW_TEST_MODE:
+        raise ImproperlyConfigured(
+            "PAYMONGO_SECRET_KEY must be a live key when DJANGO_DEBUG is off. "
+            "Set PAYMONGO_ALLOW_TEST_MODE=1 to run in test mode anyway."
+        )
 
 # One switch for Secure and the __Host- prefix, so one can never be set without the other:
 # a browser silently drops a __Host- cookie that is not Secure. __Host- also requires
@@ -85,6 +123,8 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "config.urls"
+# Turns payment off for the test suite, whatever the environment or .env holds.
+TEST_RUNNER = "config.runner.PaymentOffTestRunner"
 
 TEMPLATES = [
     {
@@ -168,7 +208,13 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "store.pagination.StandardPagination",
     "PAGE_SIZE": 12,
-    "DEFAULT_THROTTLE_RATES": {"sso": "30/min", "addresses": "30/min", "account": "30/min"},
+    "DEFAULT_THROTTLE_RATES": {
+        "sso": "30/min",
+        "addresses": "30/min",
+        "account": "30/min",
+        "payments": "30/min",
+        "payment_webhook": "120/min",
+    },
     # Trusted proxies in front of shop-api. With 0, throttles key on REMOTE_ADDR and ignore
     # X-Forwarded-For, which any client can set. Behind N proxies that append to it, set N.
     "NUM_PROXIES": int(os.environ.get("DJANGO_NUM_PROXIES", "0")),

@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 from decimal import Decimal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
+from django.conf import settings
 from django.contrib import messages
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -12,9 +14,57 @@ from ..cart import MAX_QUANTITY, Cart
 from ..countries import country_choices
 from ..decorators import shop_login_required
 from ..forms import MAX_ADDRESSES, AddressForm, AddToCartForm, apply_api_errors, new_address_initial
+from ..session import sign_out
+from ..templatetags.shop_format import parse_instant
 
 # The address picked on the cart this visit, by an inline add or a checkout that bounced.
 DELIVERY_ADDRESS_KEY = "delivery_address"
+
+PAYMENT_START_FAILED = "We couldn't start payment just now. Please try again later."
+PAYMENT_ATTEMPTS_THROTTLED = "Too many payment attempts in a short time. Wait a minute, then try again."
+PAYMENT_CHECKS_THROTTLED = "Too many payment checks in a short time. Wait a minute, then check again."
+PAYMENT_CHECK_FAILED = (
+    "We couldn't check your payment just now. If you've paid, it will show on this page once it's confirmed."
+)
+
+
+def see_other(url: str) -> HttpResponse:
+    """A 303, so the browser follows a POST with a GET."""
+    response = HttpResponseRedirect(url)
+    response.status_code = 303
+    return response
+
+
+def order_url(order_id: int) -> str:
+    return reverse("storefront:order_detail", kwargs={"order_id": order_id})
+
+
+def see_other_order(order_id: int) -> HttpResponse:
+    return see_other(order_url(order_id))
+
+
+def login_then(request: HttpRequest, next_url: str, message: str) -> HttpResponse:
+    """Send a shopper to log in and then on to next_url. The POST-only action URL can't take a GET."""
+    messages.info(request, message)
+    query = urlencode({"next": next_url})
+    return redirect(f"{reverse('storefront:login')}?{query}")
+
+
+def https_checkout_url(started: object) -> str | None:
+    """The checkout page's URL from the API's answer, or None unless it is a usable https:// URL."""
+    url = started.get("checkout_url") if isinstance(started, dict) else None
+    if not isinstance(url, str):
+        return None
+    parts = urlsplit(url)
+    return url if parts.scheme == "https" and parts.netloc else None
+
+
+def payment_state(order: dict, shop_user: dict, now: datetime) -> dict:
+    """Whether this shopper can pay the order now. The template can't compare pay_by with the clock."""
+    pay_by = parse_instant(order["pay_by"])
+    overdue = order["status"] == "pending" and pay_by is not None and pay_by <= now
+    own = order["username"] == shop_user["username"]
+    return {"overdue": overdue, "payable": order["status"] == "pending" and own and not overdue}
 
 
 def page_query(request: HttpRequest, page: int) -> str:
@@ -114,7 +164,13 @@ def cart_context(request: HttpRequest, address_form: AddressForm | None = None) 
             product = available[product_id]
             items.append({"product": product, "quantity": quantity, "subtotal": Decimal(product["price"]) * quantity})
     total = sum((item["subtotal"] for item in items), Decimal("0.00"))
-    context = {"items": items, "total": total, "max_quantity": MAX_QUANTITY}
+    context = {
+        "items": items,
+        "total": total,
+        "max_quantity": MAX_QUANTITY,
+        "min_payable": settings.MIN_PAYABLE_AMOUNT,
+        "below_minimum": total < settings.MIN_PAYABLE_AMOUNT,
+    }
 
     # Only a logged-in shopper with something to order picks an address.
     if request.shop_user and items:
@@ -139,10 +195,7 @@ def cart_detail(request: HttpRequest) -> HttpResponse:
 @require_POST
 def cart_address_add(request: HttpRequest) -> HttpResponse:
     if not request.shop_user:
-        # This view is POST-only, so send them back to the cart after login, not here.
-        messages.info(request, "Please log in to continue.")
-        query = urlencode({"next": reverse("storefront:cart")})
-        return redirect(f"{reverse('storefront:login')}?{query}")
+        return login_then(request, reverse("storefront:cart"), "Please log in to continue.")
     form = AddressForm(request.POST, countries=country_choices(request.public_api))
     if form.is_valid():
         try:
@@ -186,10 +239,7 @@ def cart_remove(request: HttpRequest, product_id: int) -> HttpResponse:
 @require_POST
 def checkout(request: HttpRequest) -> HttpResponse:
     if not request.shop_user:
-        # Checkout is POST-only, so send them back to the cart after login, not here.
-        messages.info(request, "Please log in to check out. Your cart is saved.")
-        query = urlencode({"next": reverse("storefront:cart")})
-        return redirect(f"{reverse('storefront:login')}?{query}")
+        return login_then(request, reverse("storefront:cart"), "Please log in to check out. Your cart is saved.")
     cart = Cart(request.session)
     if not cart.lines:
         messages.info(request, "Your cart is empty.")
@@ -209,16 +259,29 @@ def checkout(request: HttpRequest) -> HttpResponse:
         return redirect("storefront:cart")
     cart.clear()
     request.session.pop(DELIVERY_ADDRESS_KEY, None)
-    messages.success(request, f"Thanks! Order #{order['id']} has been placed.")
-    return redirect("storefront:order_detail", order_id=order["id"])
+    order_id = order["id"]
+    # No flash on the way to PayMongo: it would wait in the session and show on whatever page opens next.
+    reason = "You can pay from this page."
+    try:
+        checkout_url = https_checkout_url(request.shop_api.start_payment(order_id))
+    except ApiError as error:
+        checkout_url = None
+        if error.status == 400:
+            reason = error.message
+    if checkout_url:
+        return see_other(checkout_url)
+    messages.warning(request, f"Order #{order_id} is placed, but we couldn't start payment. {reason}")
+    return see_other_order(order_id)
 
 
 @shop_login_required
 def order_list(request: HttpRequest) -> HttpResponse:
     page = parse_page(request.GET.get("page", "1"))
     data = request.shop_api.list_orders(page)
+    now = datetime.now(timezone.utc)
+    orders = [{**order, "payable": payment_state(order, request.shop_user, now)["payable"]} for order in data["results"]]
     context = {
-        "orders": data["results"],
+        "orders": orders,
         "prev_query": page_query(request, page - 1) if data["previous"] else None,
         "next_query": page_query(request, page + 1) if data["next"] else None,
     }
@@ -228,18 +291,86 @@ def order_list(request: HttpRequest) -> HttpResponse:
 @shop_login_required
 def order_detail(request: HttpRequest, order_id: int) -> HttpResponse:
     order = request.shop_api.get_order(order_id)
-    return render(request, "storefront/order_detail.html", {"order": order})
+    return render(
+        request,
+        "storefront/order_detail.html",
+        {"order": order, **payment_state(order, request.shop_user, datetime.now(timezone.utc))},
+    )
 
 
 @require_POST
-@shop_login_required
 def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
+    if not request.shop_user:
+        return login_then(request, order_url(order_id), "Please log in to continue.")
     try:
         request.shop_api.cancel_order(order_id)
     except ApiError as error:
+        if error.status == 401:
+            sign_out(request.session)
+            return login_then(request, order_url(order_id), "Your session has expired. Please log in again.")
         if error.status != 400:
             raise
         messages.error(request, error.message)
     else:
         messages.success(request, f"Order #{order_id} was cancelled.")
     return redirect("storefront:order_detail", order_id=order_id)
+
+
+@require_POST
+def order_pay(request: HttpRequest, order_id: int) -> HttpResponse:
+    if not request.shop_user:
+        return login_then(request, order_url(order_id), "Please log in to continue.")
+    try:
+        checkout_url = https_checkout_url(request.shop_api.start_payment(order_id))
+    except ApiError as error:
+        if error.status == 401:
+            sign_out(request.session)
+            return login_then(request, order_url(order_id), "Your session has expired. Please log in again.")
+        if error.status == 404:
+            raise
+        if error.status == 400:
+            messages.error(request, error.message)
+        elif error.is_throttled:
+            messages.error(request, PAYMENT_ATTEMPTS_THROTTLED)
+        else:
+            messages.error(request, PAYMENT_START_FAILED)
+        return see_other_order(order_id)
+    if checkout_url is None:
+        messages.error(request, PAYMENT_START_FAILED)
+        return see_other_order(order_id)
+    return see_other(checkout_url)
+
+
+def payment_return_message(order: dict, left_the_page: bool) -> tuple[int, str]:
+    """The flash level and text for an order the server has just checked with PayMongo."""
+    order_id = order["id"]
+    if order["status"] in ("paid", "shipped"):
+        return messages.SUCCESS, f"Thanks! Order #{order_id} is paid."
+    if order["status"] == "cancelled":
+        if (order["payment"] or {}).get("status") == "paid":
+            return messages.WARNING, f"Order #{order_id} was cancelled, and we'll refund your payment."
+        return messages.INFO, f"Order #{order_id} was cancelled, so there's nothing to pay."
+    if left_the_page:
+        return messages.INFO, f"You left the payment page. Order #{order_id} is still waiting for payment."
+    return messages.INFO, (
+        f"We haven't received your payment for order #{order_id} yet. "
+        "If you've just paid, it can take a minute to show here."
+    )
+
+
+@shop_login_required
+def order_payment_return(request: HttpRequest, order_id: int) -> HttpResponse:
+    """Where PayMongo sends the shopper back. The status comes from the server-side check, never the URL.
+
+    ?from=cancel only picks the wording for an order that is still unpaid.
+    """
+    try:
+        order = request.shop_api.check_payment(order_id)
+    except ApiError as error:
+        if error.status in (401, 404):
+            raise
+        messages.error(request, PAYMENT_CHECKS_THROTTLED if error.is_throttled else PAYMENT_CHECK_FAILED)
+    else:
+        level, text = payment_return_message(order, left_the_page=request.GET.get("from") == "cancel")
+        messages.add_message(request, level, text)
+    return see_other_order(order_id)

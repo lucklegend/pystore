@@ -10,21 +10,9 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.env_file import read_env_file
+
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env.test"
-
-
-def read_env_file(path: Path) -> dict[str, str]:
-    """Parse KEY=VALUE lines, skipping blanks and # comments."""
-    if not path.is_file():
-        return {}
-    values = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip("\"'")
-    return values
 
 
 def resolve_secret(name: str, file_values: dict[str, str]) -> str:

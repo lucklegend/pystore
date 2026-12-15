@@ -1,19 +1,24 @@
 """Order placement and cancellation, kept out of the views so stock rules live in one place."""
 from collections import Counter
+from decimal import Decimal
 from typing import Iterable, Tuple
 
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
 from .models import DeliveryAddress, Order, OrderItem, Product
+from .payments import BELOW_MINIMUM, Gateway, close_open_sessions
 
 OrderLine = Tuple[int, int]  # (product_id, quantity)
 
 
-def place_order(user, lines: Iterable[OrderLine], address_id: int | None) -> Order:
+def place_order(
+    user, lines: Iterable[OrderLine], address_id: int | None, *, minimum_total: Decimal | None = None
+) -> Order:
     """Create a pending order shipping to one of the user's addresses and reserve stock.
 
-    Raises ValidationError if the address is missing or not the user's, or if stock runs short.
+    Raises ValidationError if the address is missing or not the user's, if stock runs short, or if
+    the total is under `minimum_total`, the least that can be paid online while payment is on.
     """
     quantities = Counter()
     for product_id, quantity in lines:
@@ -45,6 +50,10 @@ def place_order(user, lines: Iterable[OrderLine], address_id: int | None) -> Ord
         if short:
             raise ValidationError({"items": short})
 
+        total = sum((by_id[pk].price * quantity for pk, quantity in quantities.items()), Decimal("0.00"))
+        if minimum_total is not None and total < minimum_total:
+            raise ValidationError({"detail": BELOW_MINIMUM})
+
         order = Order.objects.create(user=user, **address.snapshot_fields())
         for pk, quantity in quantities.items():
             product = by_id[pk]
@@ -60,10 +69,19 @@ def stock_shortage_message(product: Product) -> str:
     return f"Only {product.stock} of '{product.name}' left in stock."
 
 
-def cancel_order(order: Order) -> Order:
-    """Cancel a pending order and return its stock."""
+def cancel_order(order: Order, gateway: Gateway | None) -> Order:
+    """Cancel a pending order and return its stock.
+
+    The order's open checkout sessions are expired first, so nothing can be paid for what is being
+    cancelled. If one has been paid already, the order is paid now and the cancel is refused. So is
+    a cancel under a test key while a live session is unpaid (open or recorded expired), since that
+    key can't see or expire it.
+    """
+    just_paid = close_open_sessions(order, gateway)
     with transaction.atomic():
         order = Order.objects.select_for_update().get(pk=order.pk)
+        if order.status == Order.Status.PAID and just_paid:
+            raise ValidationError({"detail": "This order has just been paid and can't be cancelled."})
         if order.status != Order.Status.PENDING:
             raise ValidationError({"detail": "Only pending orders can be cancelled."})
         for item in order.items.select_related("product"):
