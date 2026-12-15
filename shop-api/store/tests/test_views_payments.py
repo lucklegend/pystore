@@ -492,3 +492,30 @@ class WebhookTests(PaymentApiTestCase):
 
         self.assertEqual(self.gateway.called("expire"), ["cs_b"])
         self.assertEqual(Payment.objects.get(session_id="cs_b").status, Payment.Status.EXPIRED)
+
+
+class OrderPaymentFieldTests(PaymentApiTestCase):
+    """The order's `payment` field, which shop-web reads to word the return message."""
+
+    def payment_field(self) -> dict | None:
+        response = self.client.get(f"/api/orders/{self.order.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.json()["payment"]
+
+    def test_no_payment_is_null(self):
+        self.assertIsNone(self.payment_field())
+
+    def test_shows_the_newest_when_none_is_paid(self):
+        make_payment(self.order, "cs_old", status=Payment.Status.EXPIRED, age_minutes=10)
+        make_payment(self.order, "cs_new", status=Payment.Status.OPEN)
+
+        self.assertEqual(self.payment_field()["status"], Payment.Status.OPEN)
+
+    def test_shows_the_paid_one_over_a_newer_expired_loser(self):
+        # A double press: the oldest session is paid, the newer one was closed as expired. Once the order
+        # is cancelled, shop-web promises a refund only if this field says paid.
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, age_minutes=10, paid_at=timezone.now())
+        make_payment(self.order, "cs_lost", status=Payment.Status.EXPIRED)
+        Order.objects.filter(pk=self.order.pk).update(status=Order.Status.CANCELLED)
+
+        self.assertEqual(self.payment_field()["status"], Payment.Status.PAID)

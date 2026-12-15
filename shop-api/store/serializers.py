@@ -129,9 +129,13 @@ class OrderSerializer(serializers.ModelSerializer):
         return settings.SHOP_CURRENCY
 
     def get_payment(self, order: Order) -> dict | None:
-        # all() rather than first(), so the prefetched payments serve it without another query.
-        newest = next(iter(order.payments.all()), None)
-        return PaymentSummarySerializer(newest).data if newest is not None else None
+        # The paid payment when there is one, since after a double press a newer losing session is
+        # recorded expired; else the newest. all() so the prefetched payments serve it without a query.
+        payments = list(order.payments.all())
+        shown = next((p for p in payments if p.status == Payment.Status.PAID), None)
+        if shown is None and payments:
+            shown = payments[0]
+        return PaymentSummarySerializer(shown).data if shown is not None else None
 
 
 class OrderLineSerializer(serializers.Serializer):
