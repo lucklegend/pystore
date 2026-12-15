@@ -55,3 +55,33 @@ able to pay for an order, starting against a sandbox so no real money moves.
   result.
 - Security-sensitive: payment callbacks must be verified (signature or server-side lookup), never trusted from the
   browser, and the keys must stay out of the repository.
+
+## Delivered (closed 2026-12-15)
+
+Shoppers pay for an order through PayMongo hosted checkout (cards, GCash, Maya), test mode with an `sk_test_` key and
+live with an `sk_live_` key, no other change. Placing an order makes it `pending` with stock held and goes straight to
+PayMongo. A failed or abandoned payment leaves it pending and payable from the orders page for `UNPAID_ORDER_HOURS`
+(24); then `manage.py expire_unpaid_orders` cancels it and returns the stock. A verified webhook or a server-side
+session lookup marks it `paid`, never the browser. All prices are PHP (₱); SGD is ticket 0009.
+
+Where it landed:
+- shop-api: `store/paymongo.py` (every PayMongo-specific fact), `store/payments.py` (start, check, cancel, mark paid),
+  `store/payment_views.py` (webhook), pay/check routes on `OrderViewSet` in `store/views.py`, `store/admin.py`
+  (Payment inline, needs-refund and mode filters), `expire_unpaid_orders`, `config/settings.py`, `config/runner.py`.
+- shop-web: checkout, pay and return views in `storefront/views/shop.py`, `storefront/api.py`, templates.
+
+Decisions the diff doesn't explain:
+- Keys come from the environment, else `shop-api/.env`. A variable set in the environment wins even when empty, so
+  `PAYMONGO_SECRET_KEY=` turns payment off. The test runner turns payment off whatever either holds.
+- With `DJANGO_DEBUG=0` a test key is refused unless `PAYMONGO_ALLOW_TEST_MODE=1` (SEC-1).
+- Each Payment records its mode. Under a test key, unpaid live rows are out of reach: check, cancel and the expiry job
+  leave such orders pending rather than guess (`live_out_of_reach`).
+- One open session per order: a double press gets the saved checkout URL back; a lost race closes the extra session;
+  a second paid session or a payment on a cancelled order sets `needs_refund`. Refunds are manual from the PayMongo
+  dashboard; staff clear the flag in the admin.
+- The expiry job checks PayMongo before cancelling and exits non-zero when a run with no key leaves orders pending.
+- One 4 s PayMongo budget per request (connect capped at 1 s).
+
+Verified against the real PayMongo sandbox: create, retrieve, expire; a paid GCash and a paid card checkout. Not
+verified live: Maya, webhook delivery, PayMongo's own minimum amount (it accepted a ₱1.00 session; the shop's
+floor is ₱20.00). Merge gate 2026-12-15: shop-api 608 OK, shop-web 365 OK. Admin payments report: ticket 0010.

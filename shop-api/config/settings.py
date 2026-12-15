@@ -30,8 +30,17 @@ SSO_CODE_TTL_SECONDS = int(os.environ.get("SSO_CODE_TTL_SECONDS", "60"))
 # PayMongo keys: from the environment, else the git-ignored .env. There is no committed default:
 # with no secret key, payment is off. An sk_test_ key is test mode and an sk_live_ key is live.
 _env_file = read_env_file(BASE_DIR / ".env")
-PAYMONGO_SECRET_KEY = os.environ.get("PAYMONGO_SECRET_KEY") or _env_file.get("PAYMONGO_SECRET_KEY", "")
-PAYMONGO_WEBHOOK_SECRET = os.environ.get("PAYMONGO_WEBHOOK_SECRET") or _env_file.get("PAYMONGO_WEBHOOK_SECRET", "")
+
+
+def _env_or_file(name: str, default: str) -> str:
+    """A variable set in the environment wins over .env, even when set empty: PAYMONGO_SECRET_KEY= turns payment off."""
+    if name in os.environ:
+        return os.environ[name]
+    return _env_file.get(name, default)
+
+
+PAYMONGO_SECRET_KEY = _env_or_file("PAYMONGO_SECRET_KEY", "")
+PAYMONGO_WEBHOOK_SECRET = _env_or_file("PAYMONGO_WEBHOOK_SECRET", "")
 PAYMONGO_API_URL = os.environ.get("PAYMONGO_API_URL", "https://api.paymongo.com/v1").rstrip("/")
 # Every call to this URL carries the secret key, so it is never sent over plain HTTP.
 if not PAYMONGO_API_URL.startswith("https://"):
@@ -44,7 +53,7 @@ SHOP_CURRENCY = "PHP"
 # A pending order can be paid for this long after it was placed. Then expire_unpaid_orders cancels it
 # and returns its stock. The one source of that deadline, for both. Like the keys, also read from .env,
 # the one file the server and the scheduled job are both known to read.
-UNPAID_ORDER_HOURS = int(os.environ.get("UNPAID_ORDER_HOURS") or _env_file.get("UNPAID_ORDER_HOURS", "24"))
+UNPAID_ORDER_HOURS = int(_env_or_file("UNPAID_ORDER_HOURS", "24") or "24")
 if UNPAID_ORDER_HOURS < 1:
     raise ImproperlyConfigured("UNPAID_ORDER_HOURS must be at least 1.")
 

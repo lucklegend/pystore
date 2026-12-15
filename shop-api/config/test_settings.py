@@ -19,7 +19,13 @@ CONTROLLED = (
     "DJANGO_NUM_PROXIES",
     "SESSION_COOKIE_SECURE",
     "CSRF_COOKIE_SECURE",
+    "PAYMONGO_SECRET_KEY",
+    "PAYMONGO_WEBHOOK_SECRET",
+    "PAYMONGO_ALLOW_TEST_MODE",
+    "UNPAID_ORDER_HOURS",
 )
+# Set empty, these beat whatever key a developer keeps in shop-api/.env, so each case starts with payment off.
+PAYMENT_OFF = {"PAYMONGO_SECRET_KEY": "", "PAYMONGO_WEBHOOK_SECRET": ""}
 READ = (
     "import json, config.settings as s;"
     "print(json.dumps({'session': s.SESSION_COOKIE_NAME, 'csrf': s.CSRF_COOKIE_NAME,"
@@ -38,6 +44,7 @@ HOST_PREFIX_ATTRIBUTES = (
 
 def run_python(code: str, **env: str) -> subprocess.CompletedProcess:
     environment = {name: value for name, value in os.environ.items() if name not in CONTROLLED}
+    environment.update(PAYMENT_OFF)
     environment.update(env)
     return subprocess.run(
         [sys.executable, "-c", code], cwd=settings.BASE_DIR, env=environment, capture_output=True, text=True, timeout=60
@@ -132,3 +139,76 @@ class ProductionSecretsTests(SimpleTestCase):
 
     def test_debug_on_accepts_the_dev_defaults(self):
         self.assertEqual(load_settings(DJANGO_DEBUG="1").returncode, 0)
+
+
+class PayMongoStartUpTests(SimpleTestCase):
+    TEST_KEY = {"PAYMONGO_SECRET_KEY": "sk_test_abc123"}
+    LIVE_KEY = {"PAYMONGO_SECRET_KEY": "sk_live_abc123"}
+
+    def test_a_test_key_is_refused_when_debug_is_off(self):
+        result = load_settings(DJANGO_DEBUG="0", **CONFIGURED, **self.TEST_KEY)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PAYMONGO_SECRET_KEY must be a live key", result.stderr)
+
+    def test_a_test_key_starts_when_test_mode_is_allowed(self):
+        result = load_settings(DJANGO_DEBUG="0", PAYMONGO_ALLOW_TEST_MODE="1", **CONFIGURED, **self.TEST_KEY)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_the_value_1_allows_test_mode(self):
+        for value in ("0", "", "true"):
+            with self.subTest(value):
+                result = load_settings(DJANGO_DEBUG="0", PAYMONGO_ALLOW_TEST_MODE=value, **CONFIGURED, **self.TEST_KEY)
+
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_a_live_key_starts_when_debug_is_off(self):
+        self.assertEqual(load_settings(DJANGO_DEBUG="0", **CONFIGURED, **self.LIVE_KEY).returncode, 0)
+
+    def test_no_key_starts_when_debug_is_off(self):
+        self.assertEqual(load_settings(DJANGO_DEBUG="0", **CONFIGURED).returncode, 0)
+
+    def test_a_test_key_starts_when_debug_is_on(self):
+        self.assertEqual(load_settings(DJANGO_DEBUG="1", **self.TEST_KEY).returncode, 0)
+
+    def test_a_name_missing_from_the_environment_falls_back_to_the_env_file_then_the_default(self):
+        # The loader is pointed at a temporary file, so the developer's own shop-api/.env is never read.
+        result = run_python(
+            "import tempfile, pathlib, config.settings as s; from config.env_file import read_env_file;"
+            "f = pathlib.Path(tempfile.mkdtemp()) / '.env'; f.write_text('X_NAME=from-file\\n');"
+            "s._env_file = read_env_file(f);"
+            "print(s._env_or_file('X_NAME', 'dflt'), s._env_or_file('Y_NAME', 'dflt'))"
+        )
+
+        self.assertEqual(result.stdout.split(), ["from-file", "dflt"], result.stderr)
+
+    def test_the_environment_wins_over_the_env_file_even_when_empty(self):
+        result = run_python(
+            "import config.settings as s; s._env_file = {'K': 'from-file'};"
+            "import os; os.environ['K'] = '';"
+            "print(repr(s._env_or_file('K', 'dflt')))"
+        )
+
+        self.assertEqual(result.stdout.strip(), "''", result.stderr)
+
+
+class UnpaidOrderHoursTests(SimpleTestCase):
+    HOURS = "import config.settings as s; print(s.UNPAID_ORDER_HOURS)"
+
+    def test_defaults_to_24(self):
+        self.assertEqual(run_python(self.HOURS).stdout.strip(), "24")
+
+    def test_empty_falls_back_to_24(self):
+        self.assertEqual(run_python(self.HOURS, UNPAID_ORDER_HOURS="").stdout.strip(), "24")
+
+    def test_comes_from_the_environment(self):
+        self.assertEqual(run_python(self.HOURS, UNPAID_ORDER_HOURS="6").stdout.strip(), "6")
+
+    def test_less_than_one_is_refused_at_start_up(self):
+        for value in ("0", "-3"):
+            with self.subTest(value):
+                result = run_python(self.HOURS, UNPAID_ORDER_HOURS=value)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("UNPAID_ORDER_HOURS must be at least 1", result.stderr)

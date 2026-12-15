@@ -208,13 +208,13 @@ CHECKOUT = Checkout(
 
 
 class ClientTests(SimpleTestCase):
-    def client(self, *answers, budget=None, clock=None) -> tuple[PayMongoClient, FakeHttp]:
+    def make_client(self, *answers, budget=None, clock=None) -> tuple[PayMongoClient, FakeHttp]:
         http = FakeHttp(*answers)
         kwargs = {"clock": clock} if clock else {}
         return PayMongoClient("sk_test_dummy", "https://api.example/v1/", http, budget=budget, **kwargs), http
 
     def test_create_posts_the_checkout_in_centavos_with_basic_auth(self):
-        client, http = self.client(FakeResponse(200, session_body()))
+        client, http = self.make_client(FakeResponse(200, session_body()))
 
         state = client.create_session(CHECKOUT)
 
@@ -227,14 +227,14 @@ class ClientTests(SimpleTestCase):
         self.assertEqual(state.status, "open")
 
     def test_a_session_id_is_escaped_in_the_path(self):
-        client, http = self.client(FakeResponse(200, session_body()))
+        client, http = self.make_client(FakeResponse(200, session_body()))
 
         client.retrieve_session("cs/../../x")
 
         self.assertEqual(http.requests[0]["url"], "https://api.example/v1/checkout_sessions/cs%2F..%2F..%2Fx")
 
     def test_expire_posts_to_the_expire_path(self):
-        client, http = self.client(FakeResponse(200, session_body(status="expired")))
+        client, http = self.make_client(FakeResponse(200, session_body(status="expired")))
 
         state = client.expire_session("cs_abc")
 
@@ -250,7 +250,7 @@ class ClientTests(SimpleTestCase):
         }
         for name, answer in cases.items():
             with self.subTest(case=name):
-                client, _ = self.client(answer)
+                client, _ = self.make_client(answer)
 
                 with self.assertRaises(GatewayError) as caught:
                     client.retrieve_session("cs_abc")
@@ -258,7 +258,7 @@ class ClientTests(SimpleTestCase):
                 self.assertNotIn("sk_test_dummy", str(caught.exception))
 
     def test_without_a_budget_each_call_gets_the_full_timeout(self):
-        client, http = self.client(FakeResponse(200, session_body()), FakeResponse(200, session_body()))
+        client, http = self.make_client(FakeResponse(200, session_body()), FakeResponse(200, session_body()))
 
         client.retrieve_session("cs_abc")
         client.retrieve_session("cs_abc")
@@ -267,7 +267,7 @@ class ClientTests(SimpleTestCase):
 
     def test_under_a_budget_connecting_gets_a_short_share_and_the_answer_the_rest(self):
         clock = FakeClock()
-        client, http = self.client(FakeResponse(200, session_body()), FakeResponse(200, session_body()), budget=4, clock=clock)
+        client, http = self.make_client(FakeResponse(200, session_body()), FakeResponse(200, session_body()), budget=4, clock=clock)
 
         client.retrieve_session("cs_abc")
         clock.now += 2.5
@@ -281,7 +281,7 @@ class ClientTests(SimpleTestCase):
 
     def test_a_spent_budget_fails_without_calling_out(self):
         clock = FakeClock()
-        client, http = self.client(FakeResponse(200, session_body()), budget=4, clock=clock)
+        client, http = self.make_client(FakeResponse(200, session_body()), budget=4, clock=clock)
         clock.now += 4
 
         with self.assertRaises(GatewayError):
@@ -290,5 +290,5 @@ class ClientTests(SimpleTestCase):
         self.assertEqual(http.requests, [])
 
     def test_the_client_knows_its_keys_mode(self):
-        self.assertFalse(self.client()[0].live)
+        self.assertFalse(self.make_client()[0].live)
         self.assertTrue(PayMongoClient("sk_live_x", "https://api.example/v1", FakeHttp(), budget=None).live)
