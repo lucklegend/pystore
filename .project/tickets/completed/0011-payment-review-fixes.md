@@ -68,8 +68,9 @@ The user accepted all five of the plan's recommendations:
 
 ## Delivered (2026-12-16)
 
-Branch `fix/0011-payment-review-fixes`. Merge gate passed: shop-api 648 OK, shop-web 379 OK. Security review of every
-security-sensitive step (S1, S2, S4, S9): all cleared, S1, S2 and S9 with notes. No code review was run.
+Branch `fix/0011-payment-review-fixes`, PR #11. Merge gate passed: shop-api 662 OK, shop-web 379 OK. Security review of
+every security-sensitive step (S1, S2, S4, S9): all cleared, S1, S2 and S9 with notes. Code review (on request):
+approved after one correction round, every step cleared.
 
 What changed:
 
@@ -101,7 +102,18 @@ Decisions the diff doesn't explain:
   recorded in 0013.
 - shop-web treats an unreachable terms endpoint as "payment on, no minimum". That is safe because shop-api still
   enforces the minimum on `POST /api/orders/`.
-- Known and accepted: Django's "changed successfully" message and history entry appear beside the stale-page refusal.
-  0010's report should read Payment rows, not the admin history.
+- 0010's report should read Payment rows, not the admin history.
 - Split off: 0012 (a pending order holding a paid payment can be paid again) and 0013 (stock returned twice on
   un-cancel).
+
+### Code-review correction round 1 (2026-12-16)
+
+- CR-1: with payment off, an order under ₱20.00 got "Orders under ₱20.00 can't be paid online." when the shop tried to
+  start payment. `start_payment` now checks for a gateway before the minimum, so the shopper gets the same "payments
+  aren't set up" answer as for any order. The rule is kept by the order of those checks, not by
+  `minimum_order_total()`, because `start_payment` is handed its gateway and shouldn't also read settings.
+- CR-2: a refused admin status change no longer logs "Changed Status." or shows a success message. On the changelist,
+  when any row is refused, the success message for the whole save is dropped (the saved rows are still logged). A
+  corrected "N saved" count would be a small follow-up if staff miss it.
+- CR-3: "the order holds a paid payment" is one function, `holds_paid_payment` in `services.py`, used by
+  `cancel_order` and the admin.
