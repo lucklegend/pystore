@@ -21,6 +21,14 @@ class MoneyTests(SimpleTestCase):
         self.assertEqual(money("abc"), "abc")
         self.assertEqual(money("NaN"), "NaN")
 
+    def test_a_number_too_large_to_round_is_left_alone(self):
+        self.assertEqual(money("1e26"), "1e26")
+        self.assertEqual(money("1e30"), "1e30")
+
+    def test_the_largest_and_smallest_amounts_still_format(self):
+        self.assertEqual(money("99999999.99"), "₱99,999,999.99")
+        self.assertEqual(money("-0.004"), "₱0.00")
+
 
 class LocalDatetimeTests(SimpleTestCase):
     def test_shows_manila_time_and_keeps_the_instant_machine_readable(self):

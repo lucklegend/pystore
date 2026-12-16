@@ -7,6 +7,7 @@ Nothing the browser sends, and nothing in a webhook's payload, decides that an o
 what the gateway answers when asked with the secret key does.
 """
 import logging
+from decimal import Decimal
 from typing import Protocol
 
 import requests
@@ -59,6 +60,15 @@ class PaymentUnavailable(APIException):
 def payments_enabled() -> bool:
     """Whether a secret key is configured, which is what turns payment on."""
     return bool(settings.PAYMONGO_SECRET_KEY)
+
+
+def minimum_order_total() -> Decimal | None:
+    """The smallest order total that can be placed, or None when there is no minimum.
+
+    F2: the minimum exists only because PayMongo can't charge less, so it applies only while payment is on.
+    The order endpoint and the payment-terms endpoint both read it here.
+    """
+    return MINIMUM_AMOUNT if payments_enabled() else None
 
 
 def get_gateway(*, budget: float | None = TIMEOUT_SECONDS) -> Gateway | None:

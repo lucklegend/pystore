@@ -1,7 +1,7 @@
 """A stand-in for the PayMongo gateway. Nothing here reaches the network.
 
 It keeps each session's state in memory, so a test can have it paid, expired, or unreachable, and can
-run code at the moment a session is being created to stage a race.
+run code at the moment a session is being created or expired to stage a race.
 """
 from collections.abc import Callable
 from dataclasses import replace
@@ -24,6 +24,9 @@ class FakeGateway:
         self.create_fails = False
         # Runs in the middle of create_session, as another request would.
         self.during_create: Callable[[], None] | None = None
+        # Runs once, after expire_session has expired a session and before it answers, as another request
+        # would while the expire is on the wire. Cleared before it runs, so later expires don't run it again.
+        self.during_expire: Callable[[], None] | None = None
         # Whether each call was made inside a database transaction.
         self.in_transaction: list[bool] = []
         self._ids = count(1)
@@ -73,5 +76,9 @@ class FakeGateway:
         current = self.sessions[session_id]
         if current.status == "paid":
             raise GatewayError("a paid session can't be expired")
-        self.sessions[session_id] = replace(current, status="expired")
-        return self.sessions[session_id]
+        expired = replace(current, status="expired")
+        self.sessions[session_id] = expired
+        if self.during_expire is not None:
+            meanwhile, self.during_expire = self.during_expire, None
+            meanwhile()
+        return expired

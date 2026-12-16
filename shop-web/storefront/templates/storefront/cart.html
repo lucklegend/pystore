@@ -68,10 +68,10 @@
         {% endif %}
       </section>
       <div class="checkout">
-        <button id="place-order" class="button" type="submit" form="checkout-form"{% if not addresses or below_minimum %} disabled{% endif %} aria-describedby="{% if not addresses %}no-address-hint {% endif %}{% if below_minimum %}min-hint {% endif %}pay-hint">Place order</button>
+        <button id="place-order" class="button" type="submit" form="checkout-form"{% if not addresses or below_minimum %} disabled{% endif %}{% if not addresses or below_minimum or payment_on %} aria-describedby="{% if not addresses %}no-address-hint {% endif %}{% if below_minimum %}min-hint {% endif %}{% if payment_on %}pay-hint{% endif %}"{% endif %}>Place order</button>
       </div>
       {% if below_minimum %}<p id="min-hint" class="message warning">Orders under {{ min_payable|money }} can't be paid online.</p>{% endif %}
-      <p id="pay-hint" class="muted small">You'll pay on PayMongo's secure page next, by card, GCash or Maya.</p>
+      {% if payment_on %}<p id="pay-hint" class="muted small">You'll pay on PayMongo's secure page next, by card, GCash or Maya.</p>{% endif %}
       <script>
         {# One press, one order: the page after Place order waits on the API and PayMongo, so a second press is easy. #}
         (function () {

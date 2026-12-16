@@ -17,6 +17,7 @@ CUSTOMER = {"id": 1, "username": "alice", "email": "alice@example.com", "is_staf
 STAFF = {"id": 2, "username": "sam", "email": "sam@example.com", "is_staff": True, "full_name": ""}
 CHECKOUT_URL = "https://checkout.paymongo.com/cs_test_abc"
 COUNTRIES = [{"code": "PH", "name": "Philippines"}, {"code": "SG", "name": "Singapore"}]
+PAYMENT_TERMS = {"enabled": True, "currency": "PHP", "minimum_total": "20.00"}
 
 
 def product(product_id: int = 1, **overrides) -> dict:
@@ -96,6 +97,7 @@ class StorefrontTestCase(SimpleTestCase):
         self.api.list_countries.return_value = COUNTRIES
         self.api.list_addresses.return_value = []
         self.api.start_payment.return_value = {"checkout_url": CHECKOUT_URL}
+        self.api.payment_terms.return_value = PAYMENT_TERMS
         patcher = patch("storefront.middleware.ShopApi", return_value=self.api)
         self.api_class = patcher.start()
         self.addCleanup(patcher.stop)

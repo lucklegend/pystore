@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import ProtectedError, QuerySet
 from django_countries import countries
 from rest_framework import filters, mixins, permissions, status, viewsets
@@ -9,8 +10,7 @@ from rest_framework.views import APIView
 
 from .addresses import create_address, delete_address, update_address
 from .models import Category, DeliveryAddress, Order, Product
-from .payments import check_payment, get_gateway, payments_enabled, start_payment
-from .paymongo import MINIMUM_AMOUNT
+from .payments import check_payment, get_gateway, minimum_order_total, payments_enabled, start_payment
 from .permissions import IsStaffOrReadOnly
 from .serializers import (
     CategorySerializer,
@@ -92,6 +92,23 @@ class ProductViewSet(viewsets.ModelViewSet):
             )
 
 
+class PaymentTermsView(APIView):
+    """Whether payment is on, and the smallest order it allows: {enabled, currency, minimum_total}."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request: Request) -> Response:
+        minimum_total = minimum_order_total()
+        return Response(
+            {
+                "enabled": payments_enabled(),
+                "currency": settings.SHOP_CURRENCY,
+                # A string, as prices are: JSON would otherwise carry the Decimal as a float.
+                "minimum_total": None if minimum_total is None else f"{minimum_total:.2f}",
+            }
+        )
+
+
 class CountryListView(APIView):
     """ISO 3166-1 countries for the address forms, sorted by name: [{code, name}, ...]."""
 
@@ -158,7 +175,7 @@ class OrderViewSet(
         serializer.is_valid(raise_exception=True)
         lines = [(line["product"], line["quantity"]) for line in serializer.validated_data["items"]]
         # While payment is on, an order too small to be paid online can't be placed.
-        minimum_total = MINIMUM_AMOUNT if payments_enabled() else None
+        minimum_total = minimum_order_total()
         order = place_order(
             request.user, lines, serializer.validated_data.get("delivery_address"), minimum_total=minimum_total
         )

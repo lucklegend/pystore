@@ -1,8 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
-from django.conf import settings
 from django.contrib import messages
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
@@ -12,8 +11,9 @@ from django.views.decorators.http import require_POST
 from ..api import ApiError
 from ..cart import MAX_QUANTITY, Cart
 from ..countries import country_choices
-from ..decorators import shop_login_required
+from ..decorators import login_redirect, shop_login_required
 from ..forms import MAX_ADDRESSES, AddressForm, AddToCartForm, apply_api_errors, new_address_initial
+from ..payment_terms import payment_terms
 from ..session import sign_out
 from ..templatetags.shop_format import parse_instant
 
@@ -30,9 +30,7 @@ PAYMENT_CHECK_FAILED = (
 
 def see_other(url: str) -> HttpResponse:
     """A 303, so the browser follows a POST with a GET."""
-    response = HttpResponseRedirect(url)
-    response.status_code = 303
-    return response
+    return HttpResponseRedirect(url, status=303)
 
 
 def order_url(order_id: int) -> str:
@@ -43,11 +41,10 @@ def see_other_order(order_id: int) -> HttpResponse:
     return see_other(order_url(order_id))
 
 
-def login_then(request: HttpRequest, next_url: str, message: str) -> HttpResponse:
-    """Send a shopper to log in and then on to next_url. The POST-only action URL can't take a GET."""
-    messages.info(request, message)
-    query = urlencode({"next": next_url})
-    return redirect(f"{reverse('storefront:login')}?{query}")
+def session_expired(request: HttpRequest, order_id: int) -> HttpResponse:
+    """The API refused the token. Log in and go on to the order page: the POST-only action URL can't take a GET."""
+    sign_out(request.session)
+    return login_redirect(request, order_url(order_id), "Your session has expired. Please log in again.")
 
 
 def https_checkout_url(started: object) -> str | None:
@@ -168,12 +165,21 @@ def cart_context(request: HttpRequest, address_form: AddressForm | None = None) 
         "items": items,
         "total": total,
         "max_quantity": MAX_QUANTITY,
-        "min_payable": settings.MIN_PAYABLE_AMOUNT,
-        "below_minimum": total < settings.MIN_PAYABLE_AMOUNT,
+        "min_payable": None,
+        "below_minimum": False,
+        "payment_on": True,
     }
 
     # Only a logged-in shopper with something to order picks an address.
     if request.shop_user and items:
+        # None: shop-api couldn't say. Assume payment is on with no minimum; shop-api still enforces its own.
+        terms = payment_terms(request.public_api)
+        if terms is not None:
+            context.update(
+                min_payable=terms.minimum_total,
+                below_minimum=terms.minimum_total is not None and total < terms.minimum_total,
+                payment_on=terms.enabled,
+            )
         addresses = request.shop_api.list_addresses()
         if address_form is None:
             initial = new_address_initial(addresses, request.shop_user.get("full_name", ""))
@@ -195,7 +201,7 @@ def cart_detail(request: HttpRequest) -> HttpResponse:
 @require_POST
 def cart_address_add(request: HttpRequest) -> HttpResponse:
     if not request.shop_user:
-        return login_then(request, reverse("storefront:cart"), "Please log in to continue.")
+        return login_redirect(request, reverse("storefront:cart"), "Please log in to continue.")
     form = AddressForm(request.POST, countries=country_choices(request.public_api))
     if form.is_valid():
         try:
@@ -239,7 +245,7 @@ def cart_remove(request: HttpRequest, product_id: int) -> HttpResponse:
 @require_POST
 def checkout(request: HttpRequest) -> HttpResponse:
     if not request.shop_user:
-        return login_then(request, reverse("storefront:cart"), "Please log in to check out. Your cart is saved.")
+        return login_redirect(request, reverse("storefront:cart"), "Please log in to check out. Your cart is saved.")
     cart = Cart(request.session)
     if not cart.lines:
         messages.info(request, "Your cart is empty.")
@@ -301,13 +307,12 @@ def order_detail(request: HttpRequest, order_id: int) -> HttpResponse:
 @require_POST
 def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
     if not request.shop_user:
-        return login_then(request, order_url(order_id), "Please log in to continue.")
+        return login_redirect(request, order_url(order_id), "Please log in to continue.")
     try:
         request.shop_api.cancel_order(order_id)
     except ApiError as error:
         if error.status == 401:
-            sign_out(request.session)
-            return login_then(request, order_url(order_id), "Your session has expired. Please log in again.")
+            return session_expired(request, order_id)
         if error.status != 400:
             raise
         messages.error(request, error.message)
@@ -319,13 +324,12 @@ def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
 @require_POST
 def order_pay(request: HttpRequest, order_id: int) -> HttpResponse:
     if not request.shop_user:
-        return login_then(request, order_url(order_id), "Please log in to continue.")
+        return login_redirect(request, order_url(order_id), "Please log in to continue.")
     try:
         checkout_url = https_checkout_url(request.shop_api.start_payment(order_id))
     except ApiError as error:
         if error.status == 401:
-            sign_out(request.session)
-            return login_then(request, order_url(order_id), "Your session has expired. Please log in again.")
+            return session_expired(request, order_id)
         if error.status == 404:
             raise
         if error.status == 400:

@@ -1,15 +1,15 @@
 import logging
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from store.models import Order
 from store.payments import Gateway, PaymentUnavailable, check_payment, get_gateway
-from store.services import cancel_order
+from store.services import OrderHoldsPayment, cancel_order
 
 logger = logging.getLogger(__name__)
 
@@ -19,11 +19,12 @@ FAILED = "error"
 LEFT_PENDING = "left pending"
 
 
-def expire_unpaid_orders(gateway: Gateway | None, *, dry_run: bool = False, now=None) -> Iterator[tuple[Order, str]]:
+def expire_unpaid_orders(gateway: Gateway | None, *, dry_run: bool = False, now: datetime | None = None) -> Iterator[tuple[Order, str]]:
     """Cancel every pending order past its time to pay, and say what became of each as it happens.
 
     The deadline is Order.pay_by's, UNPAID_ORDER_HOURS after the order was placed, the same one past
-    which start_payment refuses, so the job never cancels an order its shopper may still pay for.
+    which start_payment refuses, so the job never cancels an order its shopper may still pay for. That
+    is also why it has no --hours option: a shorter deadline would cancel orders still allowed to pay.
     An order's unpaid PayMongo sessions, open or recorded expired, are checked first: one found paid
     is marked paid, not cancelled, and one that can't be checked is left for the next run rather than
     risk cancelling money already taken. With no gateway, that leaves every order with an open session
@@ -54,6 +55,9 @@ def expire(order: Order, gateway: Gateway | None) -> str:
         return "marked paid, it had been paid"
     try:
         cancel_order(order, gateway)
+    except OrderHoldsPayment:
+        # Before ValidationError, which it subclasses. Cancelling would put paid goods back on sale.
+        return f"{FAILED}: it has a paid payment, so it wasn't cancelled. Check its status in /admin/."
     except ValidationError as error:
         # Paid or cancelled by someone else since the query; nothing is left to do here.
         return f"left as it is: {error.detail.get('detail', error.detail)}"
@@ -61,9 +65,12 @@ def expire(order: Order, gateway: Gateway | None) -> str:
 
 
 class Command(BaseCommand):
-    help = "Cancel pending orders that stayed unpaid past UNPAID_ORDER_HOURS, and return their stock."
+    help = (
+        "Cancel pending orders that stayed unpaid past UNPAID_ORDER_HOURS, and return their stock. "
+        "The deadline is UNPAID_ORDER_HOURS, the same one Pay now uses, so there is no --hours override."
+    )
 
-    def add_arguments(self, parser) -> None:
+    def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--dry-run", action="store_true", help="List the orders without changing anything.")
 
     def handle(self, *args, **options) -> None:

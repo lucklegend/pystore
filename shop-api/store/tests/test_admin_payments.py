@@ -1,15 +1,84 @@
 """The order admin's payment features: the needs-refund and payment-mode filters, the mode column, the Payment inline."""
+from html.parser import HTMLParser
+
 from django.contrib import admin
 from django.db import connection
+from django.http import HttpResponse
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 
 from store.admin import OrderAdmin, PaymentInline
 from store.models import Order, Payment
+from store.paymongo import SessionState
+from store.payments import mark_paid
 
 from .factories import make_order, make_payment, make_product, make_user
 
 CHANGELIST = "/admin/store/order/"
+
+
+class FormFields(HTMLParser):
+    """What a browser would post from one form on a page: its enabled fields, ticked boxes and selected options.
+
+    Submit buttons are left out, as a browser sends only the one pressed.
+    """
+
+    def __init__(self, form_id: str) -> None:
+        super().__init__()
+        self.form_id = form_id
+        self.inside = False
+        self.select: str | None = None
+        self.fields: dict[str, list[str]] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "form":
+            self.inside = attributes.get("id") == self.form_id
+            return
+        name = attributes.get("name")
+        if not self.inside or "disabled" in attributes:
+            return
+        if tag == "input" and name:
+            kind = attributes.get("type", "text")
+            if kind in ("submit", "button", "image", "reset", "file"):
+                return
+            if kind in ("checkbox", "radio") and "checked" not in attributes:
+                return
+            self.add(name, attributes.get("value") or ("on" if kind in ("checkbox", "radio") else ""))
+        elif tag == "select":
+            self.select = name
+        elif tag == "option" and self.select and "selected" in attributes:
+            self.add(self.select, attributes.get("value") or "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self.inside = False
+        elif tag == "select":
+            self.select = None
+
+    def add(self, name: str, value: str) -> None:
+        self.fields.setdefault(name, []).append(value)
+
+
+def posted_form(response: HttpResponse, form_id: str) -> dict[str, list[str]]:
+    """The data a browser would post from the page's form with this id, as the page was rendered."""
+    parser = FormFields(form_id)
+    parser.feed(response.content.decode())
+    return parser.fields
+
+
+def pay(payment: Payment) -> None:
+    """Record the payment as paid, as the webhook or the return check would."""
+    mark_paid(
+        payment,
+        SessionState(
+            id=payment.session_id,
+            checkout_url=payment.checkout_url,
+            status="paid",
+            method="gcash",
+            payment_id=f"pay_{payment.session_id}",
+        ),
+    )
 
 
 class PaymentAdminTestCase(TestCase):
@@ -131,9 +200,16 @@ class PaymentInlineTests(PaymentAdminTestCase):
         )
 
     def form_data(self, order: Order, payment: Payment, **overrides) -> dict[str, str]:
+        """The change page's post as a browser sends it for these rows, the box unticked unless overridden.
+
+        The page renders a hidden copy of each field's value beside it. needs_refund's copy is drawn disabled
+        with its box when the flag is clear, so it is posted only when the flag was set.
+        """
+        rendered = {"initial-payments-0-needs_refund": "True"} if payment.needs_refund else {}
         data = {
             "user": str(order.user_id),
             "status": order.status,
+            "initial-status": order.status,
             "items-TOTAL_FORMS": "0",
             "items-INITIAL_FORMS": "0",
             "items-MIN_NUM_FORMS": "0",
@@ -145,7 +221,7 @@ class PaymentInlineTests(PaymentAdminTestCase):
             "payments-0-id": str(payment.pk),
             "payments-0-order": str(order.pk),
         }
-        return data | overrides
+        return data | rendered | overrides
 
     def save(self, order: Order, payment: Payment, **overrides):
         return self.client.post(f"{CHANGELIST}{order.pk}/change/", self.form_data(order, payment, **overrides))
@@ -192,6 +268,66 @@ class PaymentInlineTests(PaymentAdminTestCase):
         self.assertEqual(
             (payment.status, str(payment.amount), payment.session_id), ("open", "30.00", "cs_1")
         )
+
+    def test_a_forged_rendered_value_still_cannot_set_it(self):
+        order = self.order(Order.Status.PAID)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID)
+
+        self.save(order, payment, **{"initial-payments-0-needs_refund": "True", "payments-0-needs_refund": "on"})
+
+        payment.refresh_from_db()
+        self.assertFalse(payment.needs_refund)
+
+    def test_a_late_payment_is_not_cleared_by_a_page_opened_before_it(self):
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1")
+        url = f"{CHANGELIST}{order.pk}/change/"
+        data = posted_form(self.client.get(url), "order_form")
+        pay(payment)
+        payment.refresh_from_db()
+        self.assertTrue(payment.needs_refund)
+
+        response = self.client.post(url, data | {"_save": ["Save"]})
+
+        self.assertEqual(response.status_code, 302)
+        payment.refresh_from_db()
+        self.assertTrue(payment.needs_refund)
+
+    def test_unticking_the_box_on_the_page_clears_it(self):
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+        url = f"{CHANGELIST}{order.pk}/change/"
+        data = posted_form(self.client.get(url), "order_form")
+        self.assertEqual(data["payments-0-needs_refund"], ["on"])
+        del data["payments-0-needs_refund"]
+
+        self.client.post(url, data | {"_save": ["Save"]})
+
+        payment.refresh_from_db()
+        self.assertFalse(payment.needs_refund)
+
+    def test_a_flag_another_staff_member_cleared_meanwhile_stays_cleared(self):
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+        data = self.form_data(order, payment)
+        Payment.objects.filter(pk=payment.pk).update(needs_refund=False)
+
+        response = self.client.post(f"{CHANGELIST}{order.pk}/change/", data)
+
+        self.assertEqual(response.status_code, 302)
+        payment.refresh_from_db()
+        self.assertFalse(payment.needs_refund)
+
+    def test_a_page_that_does_not_post_the_rendered_value_never_clears_it(self):
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+        data = self.form_data(order, payment)
+        del data["initial-payments-0-needs_refund"]
+
+        self.client.post(f"{CHANGELIST}{order.pk}/change/", data)
+
+        payment.refresh_from_db()
+        self.assertTrue(payment.needs_refund)
 
     def test_a_payment_cannot_be_added_from_the_admin(self):
         order = self.order()

@@ -185,6 +185,7 @@ class ShopApiEndpointTests(SimpleTestCase):
             (lambda: self.api.list_orders(3), "GET", "orders/", {"page": 3}, None),
             (lambda: self.api.get_order(9), "GET", "orders/9/", None, None),
             (lambda: self.api.cancel_order(9), "POST", "orders/9/cancel/", None, None),
+            (self.api.payment_terms, "GET", "payments/terms/", None, None),
         ]
         for call, method, path, params, body in cases:
             with self.subTest(path=path, method=method):

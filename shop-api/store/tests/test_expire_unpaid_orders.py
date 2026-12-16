@@ -8,9 +8,14 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from store.management.commands.expire_unpaid_orders import expire_unpaid_orders
 from store.models import Order, Payment
-from store.tests.factories import make_order, make_payment, make_product, make_user
-from store.tests.fake_gateway import FakeGateway
+from store.payments import start_payment
+
+from .factories import make_order, make_payment, make_product, make_user
+from .fake_gateway import FakeGateway
+from .test_admin_order_status import row
+from .test_admin_payments import CHANGELIST, PaymentAdminTestCase, pay, posted_form
 
 COMMAND = "store.management.commands.expire_unpaid_orders"
 
@@ -193,3 +198,95 @@ class ExpireUnpaidOrdersTests(TestCase):
         self.assertEqual(broken.status, Order.Status.PENDING)
         self.assertEqual(fine.status, Order.Status.CANCELLED)
         self.assertIn("error", out.getvalue())
+
+    def test_a_pending_order_holding_a_paid_payment_is_an_error_and_is_left_as_it_is(self):
+        order = self.overdue(quantity=2)
+        make_payment(order, "cs_1", status=Payment.Status.PAID)
+        out = StringIO()
+
+        with mock.patch(f"{COMMAND}.get_gateway", return_value=FakeGateway()):
+            with self.assertRaisesRegex(CommandError, "1 order\\(s\\) failed"):
+                call_command("expire_unpaid_orders", stdout=out)
+
+        order.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertIn(f"Order #{order.pk}", out.getvalue())
+        self.assertIn(": error: it has a paid payment, so it wasn't cancelled.", out.getvalue())
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertEqual(self.product.stock, 5)
+
+    def test_the_paid_payment_error_is_not_reported_as_the_left_as_it_is_outcome(self):
+        # OrderHoldsPayment is a ValidationError, so the order of the two except clauses matters.
+        order = self.overdue()
+        make_payment(order, "cs_1", status=Payment.Status.PAID)
+
+        (_, outcome), = expire_unpaid_orders(FakeGateway())
+
+        self.assertTrue(outcome.startswith("error"), outcome)
+        self.assertNotIn("left as it is", outcome)
+
+    def test_a_session_started_while_the_job_was_expiring_is_closed_too(self):
+        # API CR-3 through the job: Pay in another tab, pressed just inside the deadline while the job
+        # picked the order up by a clock a few minutes ahead.
+        order = self.overdue(hours=23.9)
+        make_payment(order, "cs_old")
+        gateway = FakeGateway()
+        gateway.add("cs_old")
+        gateway.during_expire = lambda: start_payment(order, self.user, gateway)
+
+        outcomes = list(expire_unpaid_orders(gateway, now=timezone.now() + timedelta(minutes=10)))
+
+        order.refresh_from_db()
+        self.assertEqual([outcome for _, outcome in outcomes], ["cancelled"])
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(
+            dict(Payment.objects.filter(order=order).values_list("session_id", "status")),
+            {"cs_old": "expired", "cs_new1": "expired"},
+        )
+        self.assertEqual(gateway.sessions["cs_new1"].status, "expired")
+
+
+@override_settings(UNPAID_ORDER_HOURS=24)
+class StaleAdminSaveThenExpiryTests(PaymentAdminTestCase):
+    def test_an_order_paid_while_a_changelist_was_open_survives_the_next_run(self):
+        # API CR-1 end to end: the changelist was rendered with A pending, A was paid, then a save
+        # of another row went through. The job then finds A overdue.
+        a = self.order()
+        payment = make_payment(a, "cs_a")
+        b = self.order()
+        data = posted_form(self.client.get(CHANGELIST), "changelist-form")
+        pay(payment)
+        self.client.post(CHANGELIST, data | {f"{row(data, b)}-status": ["shipped"], "_save": ["Save"]})
+        age(a, 25)
+        self.product.refresh_from_db()
+        stock = self.product.stock
+
+        with mock.patch(f"{COMMAND}.get_gateway", return_value=FakeGateway()):
+            call_command("expire_unpaid_orders", stdout=StringIO())
+
+        a.refresh_from_db()
+        payment.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(a.status, Order.Status.PAID)
+        self.assertEqual(self.product.stock, stock)
+        self.assertEqual((payment.status, payment.needs_refund), (Payment.Status.PAID, False))
+
+    def test_an_order_staff_cancelled_for_a_refund_is_left_flagged_by_the_job_and_the_stock_is_untouched(self):
+        # The admin's cancel and the job agree on a paid order: the job only ever picks up pending ones.
+        order = self.order(Order.Status.PAID)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID)
+        data = posted_form(self.client.get(f"{CHANGELIST}{order.pk}/change/"), "order_form")
+        self.client.post(f"{CHANGELIST}{order.pk}/change/", data | {"status": ["cancelled"], "_save": ["Save"]})
+        age(order, 25)
+        self.product.refresh_from_db()
+        stock = self.product.stock
+
+        with mock.patch(f"{COMMAND}.get_gateway", return_value=FakeGateway()):
+            call_command("expire_unpaid_orders", stdout=StringIO())
+
+        order.refresh_from_db()
+        payment.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual((payment.status, payment.needs_refund), (Payment.Status.PAID, True))
+        self.assertEqual(self.product.stock, stock)
