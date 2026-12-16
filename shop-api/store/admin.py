@@ -5,13 +5,16 @@ from django import forms
 from django.contrib import admin, messages
 from django.db import transaction
 from django.db.models import QuerySet
+from django.forms.formsets import BaseFormSet
 from django.http import HttpRequest
+from django.utils import translation
 from django.utils.functional import Promise
 from django.utils.html import format_html_join
 from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
+from .services import holds_paid_payment
 
 SHIPPING_FIELDS = [
     "shipping_label",
@@ -153,8 +156,9 @@ class PaymentModeFilter(admin.SimpleListFilter):
         return queryset
 
 
-def holds_paid_payment(order_id: int | None) -> bool:
-    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID).exists()
+def refused_status_orders(request: HttpRequest) -> set[int]:
+    """The orders whose posted status OrderAdmin.save_model refused in this request."""
+    return getattr(request, "refused_status_orders", set())
 
 
 class OrderStatusForm(forms.ModelForm):
@@ -223,19 +227,19 @@ class OrderAdmin(admin.ModelAdmin):
                 obj.status = current.status
             elif rendered is not None and rendered != current.status:
                 # A payment or a cancel landed since: saving would overwrite it, or re-flag a cleared refund.
-                obj.status = current.status
-                self.message_user(
+                self.refuse_status(
                     request,
+                    obj,
+                    current,
                     f"Order #{obj.pk} changed while you were editing it, so its status wasn't saved. "
                     "Reload the page and try again.",
-                    messages.ERROR,
                 )
             elif obj.status == Order.Status.PENDING and holds_paid_payment(obj.pk):
-                obj.status = current.status
-                self.message_user(
+                self.refuse_status(
                     request,
+                    obj,
+                    current,
                     f"Order #{obj.pk} has a paid payment, so its status was left as {current.get_status_display()}.",
-                    messages.ERROR,
                 )
             elif obj.status == Order.Status.CANCELLED and current.status != Order.Status.CANCELLED:
                 # Only on a real cancel. A paid, unflagged payment on a cancelled order is one staff have refunded.
@@ -261,6 +265,48 @@ class OrderAdmin(admin.ModelAdmin):
                     messages.WARNING,
                 )
             super().save_model(request, obj, form, change)
+
+    def refuse_status(self, request: HttpRequest, order: Order, current: Order, reason: str) -> None:
+        """Keep the order's status as it is in the database, and tell staff why.
+
+        The order is noted on the request, so construct_change_message and message_user don't claim the status
+        changed.
+        """
+        order.status = current.status
+        request.refused_status_orders = {*refused_status_orders(request), order.pk}
+        self.message_user(request, reason, messages.ERROR)
+
+    def construct_change_message(
+        self, request: HttpRequest, form: forms.ModelForm, formsets: list[BaseFormSet] | None, add: bool = False
+    ) -> list[dict]:
+        """Django's history entry for the save, without a status change save_model refused.
+
+        Called on the change page and for each changelist row. Whatever else the save changed stays in.
+        """
+        message = super().construct_change_message(request, form, formsets, add)
+        if form.instance.pk not in refused_status_orders(request):
+            return message
+        # The status was changed on the form, so the order's own entry is there, first, naming the fields it
+        # changed by their untranslated labels. The inlines' entries follow it.
+        own, *inlines = message
+        with translation.override(None):
+            status = str(form.fields["status"].label)
+        kept = [label for label in own["changed"]["fields"] if label != status]
+        return ([{"changed": {"fields": kept}}] if kept else []) + inlines
+
+    def message_user(
+        self,
+        request: HttpRequest,
+        message: str,
+        level: int | str = messages.INFO,
+        extra_tags: str = "",
+        fail_silently: bool = False,
+    ) -> None:
+        # Django's "was changed successfully", on either page, would contradict the refusal shown beside it. The
+        # changelist's count would include the refused rows, so it goes too: the rows saved show their new status.
+        if level == messages.SUCCESS and refused_status_orders(request):
+            return
+        super().message_user(request, message, level, extra_tags, fail_silently)
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Order]:
         # One query for every listed order's items, and one for their payments, rather than one per row.

@@ -1,9 +1,11 @@
 """The order admin's status edits: only a status staff changed is saved, and only on a page showing the current one,
-a paid order can't go back to pending, cancelling one flags its payment for a refund, and leaving cancelled with a
-payment still flagged warns."""
+a paid order can't go back to pending, cancelling one flags its payment for a refund, leaving cancelled with a
+payment still flagged warns, and a refused status is neither logged nor reported as saved."""
 from unittest.mock import patch
 
-from django.contrib.messages import ERROR, WARNING
+from django.contrib.admin.models import LogEntry
+from django.contrib.contenttypes.models import ContentType
+from django.contrib.messages import ERROR, SUCCESS, WARNING
 
 from store.admin import OrderAdmin
 from store.models import Order, Payment
@@ -277,6 +279,183 @@ class LeavingCancelledTests(OrderStatusTestCase):
         payment.refresh_from_db()
         self.assertTrue(payment.needs_refund)
         self.assertIn((WARNING, STILL_FLAGGED.format(order.pk)), self.notices(response))
+
+
+class RefusedStatusRecordTests(OrderStatusTestCase):
+    """A status save_model refused is not in the order's history, which logs the save as Django logs any that
+    changed nothing, and no success message is shown beside the refusal. Whatever else the save changed is
+    still recorded."""
+
+    def history(self, order: Order) -> list[str]:
+        entries = LogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(Order), object_id=str(order.pk)
+        ).order_by("pk")
+        return [entry.get_change_message() for entry in entries]
+
+    def levels(self, response) -> list[int]:
+        return [level for level, _ in self.notices(response)]
+
+    def test_a_stale_change_page_is_not_logged_as_a_status_change(self):
+        order = self.order()
+        payment = make_payment(order, "cs_1")
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+        pay(payment)
+
+        response = self.client.post(self.change_url(order), data | {"status": ["shipped"], "_save": ["Save"]}, follow=True)
+
+        self.assert_status(order, Order.Status.PAID)
+        self.assertEqual(self.history(order), ["No fields changed."])
+        self.assertEqual(self.notices(response), [(ERROR, STALE.format(order.pk))])
+
+    def test_a_change_page_refused_pending_for_a_late_payment_is_not_logged_as_a_status_change(self):
+        order = self.order(Order.Status.PAID)
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+        save_form = OrderAdmin.save_form
+
+        def pay_then_save_form(model_admin, request, form, change):
+            # After the form was validated, as a webhook would.
+            make_payment(order, "cs_late", status=Payment.Status.PAID)
+            return save_form(model_admin, request, form, change)
+
+        with patch.object(OrderAdmin, "save_form", autospec=True, side_effect=pay_then_save_form):
+            response = self.client.post(
+                self.change_url(order), data | {"status": ["pending"], "_continue": ["Save"]}, follow=True
+            )
+
+        self.assert_status(order, Order.Status.PAID)
+        self.assertEqual(self.history(order), ["No fields changed."])
+        self.assertEqual(self.levels(response), [ERROR])
+
+    def test_a_stale_changelist_row_is_not_logged_as_a_status_change_and_the_other_row_is(self):
+        a = self.order()
+        payment = make_payment(a, "cs_a")
+        b = self.order()
+        data = posted_form(self.client.get(CHANGELIST), "changelist-form")
+        pay(payment)
+
+        response = self.client.post(
+            CHANGELIST,
+            data | {f"{row(data, a)}-status": ["shipped"], f"{row(data, b)}-status": ["shipped"], "_save": ["Save"]},
+            follow=True,
+        )
+
+        self.assert_status(a, Order.Status.PAID)
+        self.assert_status(b, Order.Status.SHIPPED)
+        self.assertEqual(self.history(a), ["No fields changed."])
+        self.assertEqual(self.history(b), ["Changed Status."])
+        self.assertEqual(self.notices(response), [(ERROR, STALE.format(a.pk))])
+
+    def test_a_changelist_row_refused_pending_for_a_late_payment_is_not_logged_as_a_status_change(self):
+        order = self.order(Order.Status.PAID)
+        data = posted_form(self.client.get(CHANGELIST), "changelist-form")
+        save_form = OrderAdmin.save_form
+
+        def pay_then_save_form(model_admin, request, form, change):
+            # Between the formset's validation and save_model, as a webhook would.
+            make_payment(order, "cs_late", status=Payment.Status.PAID)
+            return save_form(model_admin, request, form, change)
+
+        with patch.object(OrderAdmin, "save_form", autospec=True, side_effect=pay_then_save_form):
+            response = self.client.post(
+                CHANGELIST, data | {f"{row(data, order)}-status": ["pending"], "_save": ["Save"]}, follow=True
+            )
+
+        self.assert_status(order, Order.Status.PAID)
+        self.assertEqual(self.history(order), ["No fields changed."])
+        self.assertEqual(self.levels(response), [ERROR])
+
+    def test_a_refund_cleared_in_the_same_save_is_still_logged(self):
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+        del data["payments-0-needs_refund"]
+        # Another staff member ships it meanwhile.
+        Order.objects.filter(pk=order.pk).update(status=Order.Status.SHIPPED)
+
+        response = self.client.post(self.change_url(order), data | {"status": ["paid"], "_save": ["Save"]}, follow=True)
+
+        self.assert_status(order, Order.Status.SHIPPED)
+        payment.refresh_from_db()
+        self.assertFalse(payment.needs_refund)
+        self.assertEqual(self.history(order), [f"Changed Needs refund for payment “{payment}”."])
+        self.assertEqual(self.notices(response), [(ERROR, STALE.format(order.pk))])
+
+    def test_a_status_change_that_is_saved_is_still_logged_and_reported(self):
+        order = self.order()
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+
+        response = self.client.post(self.change_url(order), data | {"status": ["shipped"], "_save": ["Save"]}, follow=True)
+
+        self.assertEqual(self.history(order), ["Changed Status."])
+        self.assertEqual(self.levels(response), [SUCCESS])
+
+    def test_with_several_rows_only_the_refused_ones_lose_their_status_entry_and_an_untouched_row_logs_nothing(self):
+        a = self.order()
+        pay_a = make_payment(a, "cs_a")
+        b = self.order()
+        c = self.order()
+        d = self.order()
+        pay_d = make_payment(d, "cs_d")
+        data = posted_form(self.client.get(CHANGELIST), "changelist-form")
+        pay(pay_a)
+        pay(pay_d)
+
+        response = self.client.post(
+            CHANGELIST,
+            data
+            | {
+                f"{row(data, a)}-status": ["shipped"],
+                f"{row(data, b)}-status": ["shipped"],
+                f"{row(data, d)}-status": ["shipped"],
+                "_save": ["Save"],
+            },
+            follow=True,
+        )
+
+        self.assert_status(a, Order.Status.PAID)
+        self.assert_status(b, Order.Status.SHIPPED)
+        self.assert_status(d, Order.Status.PAID)
+        self.assertEqual(self.history(a), ["No fields changed."])
+        self.assertEqual(self.history(b), ["Changed Status."])
+        self.assertEqual(self.history(c), [])
+        self.assertEqual(self.history(d), ["No fields changed."])
+        self.assertEqual(
+            sorted(self.notices(response)), sorted([(ERROR, STALE.format(a.pk)), (ERROR, STALE.format(d.pk))])
+        )
+
+    def test_a_refusal_does_not_carry_over_to_the_next_save(self):
+        order = self.order()
+        payment = make_payment(order, "cs_1")
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+        pay(payment)
+        self.client.post(self.change_url(order), data | {"status": ["shipped"], "_save": ["Save"]}, follow=True)
+        fresh = posted_form(self.client.get(self.change_url(order)), "order_form")
+
+        response = self.client.post(self.change_url(order), fresh | {"status": ["shipped"], "_save": ["Save"]}, follow=True)
+
+        self.assert_status(order, Order.Status.SHIPPED)
+        self.assertEqual(self.history(order), ["No fields changed.", "Changed Status."])
+        self.assertEqual(self.levels(response), [SUCCESS])
+
+    def test_deleting_orders_with_the_admin_action_is_still_reported_as_a_success(self):
+        order = self.order()
+
+        response = self.client.post(
+            CHANGELIST,
+            {"action": "delete_selected", "_selected_action": [str(order.pk)], "post": "yes"},
+            follow=True,
+        )
+
+        self.assertFalse(Order.objects.filter(pk=order.pk).exists())
+        self.assertEqual(self.levels(response), [SUCCESS])
+
+    def test_deleting_an_order_from_its_change_page_is_still_reported_as_a_success(self):
+        order = self.order()
+
+        response = self.client.post(f"{self.change_url(order)[:-len('change/')]}delete/", {"post": "yes"}, follow=True)
+
+        self.assertFalse(Order.objects.filter(pk=order.pk).exists())
+        self.assertEqual(self.levels(response), [SUCCESS])
 
 
 FORGED_RENDERED = {

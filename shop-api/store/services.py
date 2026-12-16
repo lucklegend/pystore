@@ -76,6 +76,14 @@ def stock_shortage_message(product: Product) -> str:
     return f"Only {product.stock} of '{product.name}' left in stock."
 
 
+def holds_paid_payment(order_id: int | None) -> bool:
+    """Whether money was taken for the order, so cancelling it or putting it back to pending would reverse a sale.
+
+    None, for an order not saved yet, holds nothing.
+    """
+    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID).exists()
+
+
 def cancel_order(order: Order, gateway: Gateway | None) -> Order:
     """Cancel a pending order and return its stock.
 
@@ -99,7 +107,7 @@ def cancel_order(order: Order, gateway: Gateway | None) -> Order:
             raise ValidationError({"detail": "This order has just been paid and can't be cancelled."})
         if order.status != Order.Status.PENDING:
             raise ValidationError({"detail": "Only pending orders can be cancelled."})
-        if order.payments.filter(status=Payment.Status.PAID).exists():
+        if holds_paid_payment(order.pk):
             raise OrderHoldsPayment()
         stragglers = [] if gateway is None else list(reachable_open_sessions(order, gateway))
         for item in order.items.select_related("product"):

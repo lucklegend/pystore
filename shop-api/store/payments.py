@@ -97,11 +97,13 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
     if pay_by is not None and timezone.now() >= pay_by:
         # The expiry job is about to cancel it; a session made now would race that.
         raise ValidationError({"detail": PAST_PAY_BY})
+    if gateway is None:
+        raise PaymentUnavailable()
+    # Checked once payment is known to be on, as minimum_order_total() has it (F2): with payment off, an order
+    # under the minimum gets the same answer as any other.
     total = order.total
     if total < MINIMUM_AMOUNT:
         raise ValidationError({"detail": BELOW_MINIMUM})
-    if gateway is None:
-        raise PaymentUnavailable()
     if live_out_of_reach(order, gateway):
         # The key can't see whether the live session was paid, so no second one is made beside it.
         raise ValidationError({"detail": LIVE_IN_TEST_MODE})

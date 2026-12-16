@@ -103,6 +103,13 @@ class StartPaymentTests(PaymentTestCase):
         with self.assertRaises(PaymentUnavailable):
             start_payment(self.order, self.user, None)
 
+    def test_with_no_gateway_an_order_under_the_minimum_is_unavailable_too(self):
+        # The minimum is PayMongo's, so with payment off it isn't the reason an order can't be paid.
+        small = make_order(self.user, [(make_product(price="9.99"), 2)])
+
+        with self.assertRaises(PaymentUnavailable):
+            start_payment(small, self.user, None)
+
     def test_a_failed_create_is_a_503_and_leaves_nothing_recorded(self):
         self.gateway.create_fails = True
 
