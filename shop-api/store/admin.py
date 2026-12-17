@@ -14,7 +14,7 @@ from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
-from .services import holds_paid_payment
+from .payments import holds_paid_payment
 
 SHIPPING_FIELDS = [
     "shipping_label",

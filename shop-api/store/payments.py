@@ -32,6 +32,7 @@ from .paymongo import (
 logger = logging.getLogger(__name__)
 
 NOT_PENDING = "Only pending orders can be paid."
+ALREADY_PAID = "This order has already been paid."
 PAST_PAY_BY = "This order is past its time to pay."
 BELOW_MINIMUM = f"Orders under ₱{MINIMUM_AMOUNT:,.2f} can't be paid online."
 GATEWAY_FAILED = "The payment service didn't respond."
@@ -87,12 +88,16 @@ def get_gateway(*, budget: float | None = TIMEOUT_SECONDS) -> Gateway | None:
 def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway: Gateway | None) -> str:
     """Return the checkout URL for the user's own pending order: its open session's if it has one, else a new one.
 
-    Another user's order is a 404, for staff too: nobody pays someone else's order.
+    Another user's order is a 404, for staff too: nobody pays someone else's order. A pending order that
+    already holds a paid payment (put back to pending by hand) is refused with ALREADY_PAID, before any
+    gateway call, and again under the order lock once the new session is made.
     """
     if order.user_id != user.pk:
         raise NotFound()
     if order.status != Order.Status.PENDING:
         raise ValidationError({"detail": NOT_PENDING})
+    if holds_paid_payment(order.pk):
+        raise ValidationError({"detail": ALREADY_PAID})
     pay_by = order.pay_by
     if pay_by is not None and timezone.now() >= pay_by:
         # The expiry job is about to cancel it; a session made now would race that.
@@ -139,6 +144,7 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
     with transaction.atomic():
         current = Order.objects.select_for_update().get(pk=order.pk)
         still_pending = current.status == Order.Status.PENDING
+        already_paid = holds_paid_payment(current.pk)
         # Made by another press since the loop above looked, seconds ago, so it is still open: no need to ask.
         # The oldest is the winner every press converges on; a newer one may be a loser being closed right now.
         made_meanwhile = reachable_open_sessions(current, gateway).order_by("created_at", "pk").first()
@@ -155,6 +161,11 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
         # Cancelled or paid while the session was being made: close it so it can't take money.
         close_session(payment, gateway)
         raise ValidationError({"detail": NOT_PENDING})
+    if already_paid:
+        # Still pending, but a paid payment was recorded while the session was being made: close it so it
+        # can't take the money a second time.
+        close_session(payment, gateway)
+        raise ValidationError({"detail": ALREADY_PAID})
     if made_meanwhile is not None:
         # Another press won: both shoppers get its session, and this one is closed.
         close_session(payment, gateway)
@@ -274,6 +285,14 @@ def live_out_of_reach(order: Order, gateway: Gateway) -> bool:
     )
 
 
+def holds_paid_payment(order_id: int | None) -> bool:
+    """Whether money was taken for the order, so cancelling it or putting it back to pending would reverse a sale.
+
+    None, for an order not saved yet, holds nothing.
+    """
+    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID).exists()
+
+
 def retrieve(gateway: Gateway, session_id: str) -> SessionState:
     try:
         return gateway.retrieve_session(session_id)
@@ -302,7 +321,9 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
     """Record the payment as paid, and its order too if the order is still pending.
 
     Money that reaches an order no longer pending (cancelled while the PayMongo page was open, or
-    already paid through another session) stays recorded, with needs_refund set for staff to act on.
+    already paid through another session), or still pending but already holding another paid payment
+    (staff put a paid order back to pending), stays recorded, with needs_refund set for staff to act on.
+    The order's status is then left alone.
     Locks the order, then the payment, so a webhook and a return check landing together record it once.
     Returns True if this call marked the order paid.
     """
@@ -315,7 +336,8 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
         current.method = state.method
         current.provider_payment_id = state.payment_id
         current.paid_at = timezone.now()
-        order_paid = order.status == Order.Status.PENDING
+        # Read before current.save(), so only the order's other payments count.
+        order_paid = order.status == Order.Status.PENDING and not holds_paid_payment(order.pk)
         if order_paid:
             order.status = Order.Status.PAID
             order.save(update_fields=["status"])

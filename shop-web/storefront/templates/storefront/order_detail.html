@@ -35,7 +35,7 @@
     </div>
   </section>
 
-  {% if order.status == "pending" %}
+  {% if order.status == "pending" and not settled %}
     <form method="post" action="{% url 'storefront:order_cancel' order.id %}">
       {% csrf_token %}<button class="button secondary" type="submit">Cancel order</button>
     </form>

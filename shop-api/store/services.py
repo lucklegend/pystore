@@ -6,8 +6,15 @@ from typing import Iterable, Tuple
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
-from .models import DeliveryAddress, Order, OrderItem, Payment, Product
-from .payments import BELOW_MINIMUM, Gateway, close_open_sessions, close_session, reachable_open_sessions
+from .models import DeliveryAddress, Order, OrderItem, Product
+from .payments import (
+    BELOW_MINIMUM,
+    Gateway,
+    close_open_sessions,
+    close_session,
+    holds_paid_payment,
+    reachable_open_sessions,
+)
 
 OrderLine = Tuple[int, int]  # (product_id, quantity)
 
@@ -74,14 +81,6 @@ def stock_shortage_message(product: Product) -> str:
     if product.stock == 0:
         return f"No {product.name} left in the stock."
     return f"Only {product.stock} of '{product.name}' left in stock."
-
-
-def holds_paid_payment(order_id: int | None) -> bool:
-    """Whether money was taken for the order, so cancelling it or putting it back to pending would reverse a sale.
-
-    None, for an order not saved yet, holds nothing.
-    """
-    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID).exists()
 
 
 def cancel_order(order: Order, gateway: Gateway | None) -> Order:

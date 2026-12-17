@@ -13,7 +13,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from store.models import Order, Payment
-from store.payments import BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY
+from store.payments import ALREADY_PAID, BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY
 
 from .factories import make_address, make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
@@ -98,6 +98,16 @@ class PayEndpointTests(PaymentApiTestCase):
 
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertEqual(response.data["detail"], NOT_PENDING)
+        self.assertEqual(self.gateway.calls, [])
+
+    def test_a_pending_order_holding_a_paid_payment_cannot_be_paid_again(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+
+        response = self.client.post(pay_url(self.order.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["detail"], ALREADY_PAID)
+        self.assertEqual(Payment.objects.filter(order=self.order).count(), 1)
         self.assertEqual(self.gateway.calls, [])
 
     def test_an_order_past_its_deadline_is_refused(self):
@@ -260,6 +270,21 @@ class PaymentCheckEndpointTests(PaymentApiTestCase):
         payment.refresh_from_db()
         self.assertEqual((payment.status, payment.method), (Payment.Status.PAID, "gcash"))
 
+    def test_a_second_paid_session_on_a_pending_order_holding_a_paid_payment_is_flagged_and_the_order_stays_pending(self):
+        first = make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+        second = make_payment(self.order, "cs_a")
+        self.gateway.add("cs_a")
+        self.gateway.pay("cs_a")
+
+        response = self.client.post(check_url(self.order.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], Order.Status.PENDING)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual((second.status, second.needs_refund), (Payment.Status.PAID, True))
+        self.assertEqual((first.status, first.needs_refund), (Payment.Status.PAID, False))
+
     def test_an_order_under_the_minimum_still_has_its_paid_session_recorded(self):
         small = make_order(self.user, [(make_product(price="9.99"), 1)])
         make_payment(small, "cs_small")
@@ -377,6 +402,20 @@ class WebhookTests(PaymentApiTestCase):
         self.payment.refresh_from_db()
         self.assertEqual(self.payment.status, Payment.Status.PAID)
         self.assertFalse(self.payment.needs_refund)
+
+    def test_a_paid_event_on_a_pending_order_holding_a_paid_payment_flags_it_and_leaves_the_order_pending(self):
+        first = make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+        self.gateway.pay("cs_a")
+        body = paid_event("cs_a")
+
+        response = self.post(body, signed(body))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.reload().status, Order.Status.PENDING)
+        self.payment.refresh_from_db()
+        first.refresh_from_db()
+        self.assertEqual((self.payment.status, self.payment.needs_refund), (Payment.Status.PAID, True))
+        self.assertEqual((first.status, first.needs_refund), (Payment.Status.PAID, False))
 
     def test_replaying_the_same_event_changes_nothing_more(self):
         self.gateway.pay("cs_a")

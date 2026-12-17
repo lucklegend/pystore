@@ -225,6 +225,27 @@ class ExpireUnpaidOrdersTests(TestCase):
         self.assertTrue(outcome.startswith("error"), outcome)
         self.assertNotIn("left as it is", outcome)
 
+    def test_a_second_payment_on_a_pending_order_holding_a_paid_payment_is_flagged_and_the_order_left_pending(self):
+        order = self.overdue(quantity=2)
+        first = make_payment(order, "cs_1", status=Payment.Status.PAID)
+        second = make_payment(order, "cs_2")
+        gateway = FakeGateway()
+        gateway.add("cs_2")
+        gateway.pay("cs_2")
+        out = StringIO()
+
+        with mock.patch(f"{COMMAND}.get_gateway", return_value=gateway):
+            with self.assertRaisesRegex(CommandError, "1 order\\(s\\) failed"):
+                call_command("expire_unpaid_orders", stdout=out)
+
+        for payment in (first, second, order, self.product):
+            payment.refresh_from_db()
+        self.assertEqual((second.status, second.needs_refund), (Payment.Status.PAID, True))
+        self.assertEqual((first.status, first.needs_refund), (Payment.Status.PAID, False))
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertEqual(self.product.stock, 5)
+        self.assertIn(": error: it has a paid payment, so it wasn't cancelled.", out.getvalue())
+
     def test_a_session_started_while_the_job_was_expiring_is_closed_too(self):
         # API CR-3 through the job: Pay in another tab, pressed just inside the deadline while the job
         # picked the order up by a clock a few minutes ahead.

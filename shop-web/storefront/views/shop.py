@@ -57,11 +57,16 @@ def https_checkout_url(started: object) -> str | None:
 
 
 def payment_state(order: dict, shop_user: dict, now: datetime) -> dict:
-    """Whether this shopper can pay the order now. The template can't compare pay_by with the clock."""
+    """Whether this shopper can pay the order now. The template can't compare pay_by with the clock.
+
+    `settled` is a pending order that already holds a paid payment: it is neither payable nor cancellable.
+    """
     pay_by = parse_instant(order["pay_by"])
     overdue = order["status"] == "pending" and pay_by is not None and pay_by <= now
     own = order["username"] == shop_user["username"]
-    return {"overdue": overdue, "payable": order["status"] == "pending" and own and not overdue}
+    settled = order["status"] == "pending" and (order["payment"] or {}).get("status") == "paid"
+    payable = order["status"] == "pending" and own and not overdue and not settled
+    return {"overdue": overdue, "payable": payable, "settled": settled}
 
 
 def page_query(request: HttpRequest, page: int) -> str:
@@ -354,6 +359,10 @@ def payment_return_message(order: dict, left_the_page: bool) -> tuple[int, str]:
         if (order["payment"] or {}).get("status") == "paid":
             return messages.WARNING, f"Order #{order_id} was cancelled, and we'll refund your payment."
         return messages.INFO, f"Order #{order_id} was cancelled, so there's nothing to pay."
+    if (order["payment"] or {}).get("status") == "paid":
+        return messages.INFO, (
+            f"We've received your payment for order #{order_id}. We're checking the order and will update it soon."
+        )
     if left_the_page:
         return messages.INFO, f"You left the payment page. Order #{order_id} is still waiting for payment."
     return messages.INFO, (

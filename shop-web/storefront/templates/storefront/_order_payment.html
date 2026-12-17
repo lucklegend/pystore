@@ -8,7 +8,9 @@
       {% endif %}
       <p class="payment-summary">
         {% if order.status == "pending" %}
-          {% if overdue %}
+          {% if settled %}
+            We've received your payment. We're checking this order and will update it soon.
+          {% elif overdue %}
             Not paid. The time to pay ran out at {{ order.pay_by|local_datetime }}, so this order will be cancelled shortly.
           {% else %}
             {% if payment.status == "open" %}Payment started but not received yet.{% else %}Not paid yet.{% endif %}
