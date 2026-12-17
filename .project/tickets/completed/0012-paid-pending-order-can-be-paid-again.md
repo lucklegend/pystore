@@ -62,3 +62,19 @@ Decisions the diff doesn't explain:
   - N-3: `holds_paid_payment` counts test-mode payments too (unchanged behaviour). It fails safe.
 - The safety argument relies on `mark_paid` staying the only writer of paid status, under the order lock.
 - No code review ran on this branch.
+
+### Code-review correction round 1 (2026-12-17)
+
+The code review of PR #12 approved the branch, with two low-severity findings. Both were fixed and re-reviewed (S1–S4
+cleared).
+
+- CR-1: the README's "Refunds are manual" paragraph said "before this check existed" without naming a check, and left
+  "find them" pointing at nothing. It now says the payment is flagged `needs_refund` and the filter finds "the orders
+  with flagged payments".
+- CR-2: shop-web's "the order's payment is paid" test was written three times in `storefront/views/shop.py`. It is now
+  one helper, `holds_paid_payment(order)`. It shares its name with shop-api's function on purpose: the API's order
+  serializer shows the paid payment whenever one exists, so the two answer the same question.
+- The reviewer suspected a refunded payment would still count as paid, because a payment has no refunded status. That
+  went to 0010, which owns how refunds are recorded.
+
+shop-web 384 OK after the fix. shop-api changed only in its README.
