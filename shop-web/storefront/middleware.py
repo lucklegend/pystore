@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 from typing import Callable
-from urllib.parse import urlencode
 
 from django.conf import settings
-from django.contrib import messages
 from django.http import Http404, HttpRequest, HttpResponse
-from django.shortcuts import redirect, render
-from django.urls import reverse
+from django.shortcuts import render
 
 from .api import ApiError, ShopApi
+from .decorators import login_redirect
 from .session import current_token, current_user, sign_out
 
 
@@ -41,9 +39,7 @@ class ShopApiMiddleware:
             return None
         if exception.status == 401:
             sign_out(request.session)
-            messages.info(request, "Your session has expired. Please log in again.")
-            query = urlencode({"next": request.get_full_path()})
-            return redirect(f"{reverse('storefront:login')}?{query}")
+            return login_redirect(request, request.get_full_path(), "Your session has expired. Please log in again.")
         if exception.status == 404:
             raise Http404(exception.message)
         status = exception.status if exception.status in (403, 503) else 502

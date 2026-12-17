@@ -6,10 +6,17 @@ from typing import Iterable, Tuple
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
-from .models import DeliveryAddress, Order, OrderItem, Product
-from .payments import BELOW_MINIMUM, Gateway, close_open_sessions
+from .models import DeliveryAddress, Order, OrderItem, Payment, Product
+from .payments import BELOW_MINIMUM, Gateway, close_open_sessions, close_session, reachable_open_sessions
 
 OrderLine = Tuple[int, int]  # (product_id, quantity)
+
+
+class OrderHoldsPayment(ValidationError):
+    """A pending order holds a paid payment, so cancel_order leaves it alone for staff to look at."""
+
+    def __init__(self) -> None:
+        super().__init__({"detail": "This order has been paid and can't be cancelled."})
 
 
 def place_order(
@@ -69,6 +76,14 @@ def stock_shortage_message(product: Product) -> str:
     return f"Only {product.stock} of '{product.name}' left in stock."
 
 
+def holds_paid_payment(order_id: int | None) -> bool:
+    """Whether money was taken for the order, so cancelling it or putting it back to pending would reverse a sale.
+
+    None, for an order not saved yet, holds nothing.
+    """
+    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID).exists()
+
+
 def cancel_order(order: Order, gateway: Gateway | None) -> Order:
     """Cancel a pending order and return its stock.
 
@@ -76,6 +91,14 @@ def cancel_order(order: Order, gateway: Gateway | None) -> Order:
     cancelled. If one has been paid already, the order is paid now and the cancel is refused. So is
     a cancel under a test key while a live session is unpaid (open or recorded expired), since that
     key can't see or expire it.
+
+    A pending order that already holds a paid payment (put back to pending by hand) is refused with
+    OrderHoldsPayment, its stock and payments untouched: neither the shopper's Cancel nor the expiry
+    job means to reverse a sale.
+
+    Under the order lock the open sessions are read again. A Pay pressed while the first ones were
+    being expired records its session under the same lock, so it is seen here, and it is closed once
+    the cancel has committed. If it turns out paid, mark_paid flags it for a refund and the cancel stands.
     """
     just_paid = close_open_sessions(order, gateway)
     with transaction.atomic():
@@ -84,10 +107,17 @@ def cancel_order(order: Order, gateway: Gateway | None) -> Order:
             raise ValidationError({"detail": "This order has just been paid and can't be cancelled."})
         if order.status != Order.Status.PENDING:
             raise ValidationError({"detail": "Only pending orders can be cancelled."})
+        if holds_paid_payment(order.pk):
+            raise OrderHoldsPayment()
+        stragglers = [] if gateway is None else list(reachable_open_sessions(order, gateway))
         for item in order.items.select_related("product"):
             product = Product.objects.select_for_update().get(pk=item.product_id)
             product.stock += item.quantity
             product.save(update_fields=["stock", "updated_at"])
         order.status = Order.Status.CANCELLED
         order.save(update_fields=["status"])
+    # Closed after commit, never under the lock: on SQLite the lock holds every write in the shop.
+    if gateway is not None:
+        for payment in stragglers:
+            close_session(payment, gateway)
     return order

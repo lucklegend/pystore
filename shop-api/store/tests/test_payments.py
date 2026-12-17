@@ -18,7 +18,7 @@ from store.payments import (
     sessions_to_check,
     start_payment,
 )
-from store.services import cancel_order
+from store.services import OrderHoldsPayment, cancel_order
 
 from .factories import make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
@@ -102,6 +102,13 @@ class StartPaymentTests(PaymentTestCase):
     def test_with_no_gateway_payment_is_unavailable(self):
         with self.assertRaises(PaymentUnavailable):
             start_payment(self.order, self.user, None)
+
+    def test_with_no_gateway_an_order_under_the_minimum_is_unavailable_too(self):
+        # The minimum is PayMongo's, so with payment off it isn't the reason an order can't be paid.
+        small = make_order(self.user, [(make_product(price="9.99"), 2)])
+
+        with self.assertRaises(PaymentUnavailable):
+            start_payment(small, self.user, None)
 
     def test_a_failed_create_is_a_503_and_leaves_nothing_recorded(self):
         self.gateway.create_fails = True
@@ -246,8 +253,15 @@ class NoGatewayCallInsideATransactionTests(TransactionTestCase):
         gateway.add("cs_extra")
         check_payment(order, gateway)
         start_payment(order, user, gateway)
+
+        def pay_pressed_during_the_cancel() -> None:
+            make_payment(order, "cs_late")
+            gateway.add("cs_late")
+
+        gateway.during_expire = pay_pressed_during_the_cancel
         cancel_order(order, gateway)
 
+        self.assertIn("cs_late", gateway.called("expire"))
         self.assertGreaterEqual(len(gateway.calls), 5)
         self.assertEqual(gateway.in_transaction, [False] * len(gateway.calls))
 
@@ -490,3 +504,56 @@ class CancelWithPaymentsTests(PaymentTestCase):
         cancel_order(self.order, None)
 
         self.assertEqual(self.reload().status, Order.Status.CANCELLED)
+
+    def test_a_session_started_while_the_cancel_was_expiring_is_closed_too(self):
+        # API CR-3: Pay in another tab, pressed while Cancel's expire of cs_old is on the wire.
+        make_payment(self.order, "cs_old")
+        self.gateway.add("cs_old", status="expired")
+        urls = []
+        self.gateway.during_expire = lambda: urls.append(start_payment(self.order, self.user, self.gateway))
+
+        cancel_order(self.order, self.gateway)
+
+        self.assertEqual(urls, ["https://checkout.example/cs_new1"])
+        self.assertEqual(self.reload().status, Order.Status.CANCELLED)
+        self.assertEqual(self.statuses(), {"cs_old": "expired", "cs_new1": "expired"})
+        self.assertEqual(self.gateway.sessions["cs_new1"].status, "expired")
+
+    def test_a_session_paid_while_the_cancel_was_expiring_is_flagged_for_refund_and_the_cancel_stands(self):
+        make_payment(self.order, "cs_old")
+        self.gateway.add("cs_old", status="expired")
+
+        def pay_in_another_tab() -> None:
+            start_payment(self.order, self.user, self.gateway)
+            self.gateway.pay("cs_new1")
+
+        self.gateway.during_expire = pay_in_another_tab
+
+        cancel_order(self.order, self.gateway)
+
+        payment = Payment.objects.get(session_id="cs_new1")
+        self.product.refresh_from_db()
+        self.assertEqual(self.reload().status, Order.Status.CANCELLED)
+        self.assertEqual((payment.status, payment.needs_refund), ("paid", True))
+        # make_order reserved nothing, so 10 in stock plus the 3 returned once.
+        self.assertEqual(self.product.stock, 13)
+
+    def test_a_pending_order_holding_a_paid_payment_is_refused_and_left_as_it_is(self):
+        # API CR-1: an order put back to pending by hand after it was paid, under either key or none.
+        keys = {"test": FakeGateway(), "live": FakeGateway(live=True), "none": None}
+        for key, gateway in keys.items():
+            with self.subTest(key=key):
+                product = make_product(price="10.00")
+                order = make_order(self.user, [(product, 3)])
+                make_payment(order, f"cs_paid_{key}", mode="live" if key == "live" else "test", status="paid")
+
+                with self.assertRaises(OrderHoldsPayment) as caught:
+                    cancel_order(order, gateway)
+
+                payment = Payment.objects.get(order=order)
+                product.refresh_from_db()
+                self.assertEqual(caught.exception.status_code, 400)
+                self.assertEqual(self.detail(caught), "This order has been paid and can't be cancelled.")
+                self.assertEqual(Order.objects.get(pk=order.pk).status, Order.Status.PENDING)
+                self.assertEqual(product.stock, 10)
+                self.assertEqual((payment.status, payment.needs_refund), ("paid", False))

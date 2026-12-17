@@ -25,7 +25,10 @@ def format_money(value) -> str:
         return str(value)
     if not amount.is_finite():
         return str(value)
-    amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    try:
+        amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        return str(value)
     sign = "-" if amount < 0 else ""
     return f"{sign}₱{abs(amount):,.2f}"
 

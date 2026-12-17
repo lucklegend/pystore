@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from store.models import Order, Payment
 from store.payments import BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY
 
-from .factories import make_order, make_payment, make_product, make_user
+from .factories import make_address, make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
 
 SECRET = "whsk_unit_test_secret"
@@ -177,6 +177,40 @@ class PaymentOffTests(PaymentApiTestCase):
         self.assertEqual(response.data["detail"], UNAVAILABLE)
         self.assertFalse(Payment.objects.exists())
 
+    def test_an_order_under_the_minimum_is_placed_and_paying_it_is_the_same_503(self):
+        # The review's case: payment off and a cart of 2 x 9.99, which the minimum no longer blocks.
+        product = make_product(price="9.99")
+        placed = self.client.post(
+            "/api/orders/",
+            {"items": [{"product": product.pk, "quantity": 2}], "delivery_address": make_address(self.user).pk},
+            format="json",
+        )
+        self.assertEqual(placed.status_code, status.HTTP_201_CREATED)
+
+        response = self.client.post(pay_url(placed.data["id"]))
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.data["detail"], UNAVAILABLE)
+
+    def test_every_other_refusal_keeps_its_answer_for_an_order_under_the_minimum(self):
+        small = [(make_product(price="9.99"), 1)]
+        for state, detail in ((Order.Status.PAID, NOT_PENDING), (Order.Status.CANCELLED, NOT_PENDING)):
+            with self.subTest(state=state):
+                order = make_order(self.user, small, status=state)
+
+                response = self.client.post(pay_url(order.pk))
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["detail"], detail)
+        late = make_order(self.user, small)
+        Order.objects.filter(pk=late.pk).update(created_at=timezone.now() - timedelta(hours=25))
+        late_response = self.client.post(pay_url(late.pk))
+        self.assertEqual(late_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(late_response.data["detail"], PAST_PAY_BY)
+        self.client.force_authenticate(make_user())
+        other = self.client.post(pay_url(make_order(self.user, small).pk))
+        self.assertEqual(other.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_checking_an_order_with_no_open_session_still_returns_it(self):
         response = self.client.post(check_url(self.order.pk))
 
@@ -225,6 +259,17 @@ class PaymentCheckEndpointTests(PaymentApiTestCase):
         self.assertEqual(response.data["status"], Order.Status.PAID)
         payment.refresh_from_db()
         self.assertEqual((payment.status, payment.method), (Payment.Status.PAID, "gcash"))
+
+    def test_an_order_under_the_minimum_still_has_its_paid_session_recorded(self):
+        small = make_order(self.user, [(make_product(price="9.99"), 1)])
+        make_payment(small, "cs_small")
+        self.gateway.add("cs_small")
+        self.gateway.pay("cs_small")
+
+        response = self.client.post(check_url(small.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], Order.Status.PAID)
 
     def test_a_still_open_session_leaves_the_order_pending(self):
         make_payment(self.order, "cs_a")

@@ -2,7 +2,14 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .payment_views import PayMongoWebhookView
-from .views import CategoryViewSet, CountryListView, DeliveryAddressViewSet, OrderViewSet, ProductViewSet
+from .views import (
+    CategoryViewSet,
+    CountryListView,
+    DeliveryAddressViewSet,
+    OrderViewSet,
+    PaymentTermsView,
+    ProductViewSet,
+)
 
 router = DefaultRouter()
 router.register("categories", CategoryViewSet, basename="category")
@@ -12,6 +19,7 @@ router.register("addresses", DeliveryAddressViewSet, basename="address")
 
 urlpatterns = [
     path("countries/", CountryListView.as_view(), name="country-list"),
+    path("payments/terms/", PaymentTermsView.as_view(), name="payment-terms"),
     path("payments/paymongo/webhook/", PayMongoWebhookView.as_view(), name="paymongo-webhook"),
     *router.urls,
 ]

@@ -314,3 +314,40 @@ class CartMinimumTests(StorefrontTestCase):
 
         self.assertNotIn("can't be paid online", html)
         self.assertNotRegex(html, r'id="place-order"[^>]*\bdisabled\b')
+
+    def test_payment_off_has_no_minimum_and_no_paymongo_line(self):
+        self.api.payment_terms.return_value = {"enabled": False, "currency": "PHP", "minimum_total": None}
+
+        html = self.cart_page("9.99", 2)
+
+        self.assertNotIn("can't be paid online", html)
+        self.assertNotRegex(html, r'id="place-order"[^>]*\bdisabled\b')
+        self.assertNotIn("PayMongo's secure page", html)
+        self.assertNotIn("pay-hint", html)
+
+    def test_the_minimum_comes_from_shop_api(self):
+        self.api.payment_terms.return_value = {"enabled": True, "currency": "PHP", "minimum_total": "50.00"}
+
+        html = self.cart_page("20.00", 2)
+
+        self.assertIn("Orders under ₱50.00 can't be paid online.", html)
+        self.assertRegex(html, r'id="place-order"[^>]*\bdisabled\b')
+
+    def test_terms_unavailable_assumes_payment_on_with_no_minimum(self):
+        self.api.payment_terms.side_effect = ApiError(503, {})
+
+        html = self.cart_page("1.00", 1)
+
+        self.assertNotIn("can't be paid online", html)
+        self.assertNotRegex(html, r'id="place-order"[^>]*\bdisabled\b')
+        self.assertIn("PayMongo's secure page", html)
+
+    def test_terms_are_only_fetched_for_a_shopper_with_items(self):
+        self.api.list_products.return_value = page([product(1, price="9.99", stock=50)])
+        self.fill_cart({1: 1})
+        self.client.get("/shop/cart/")
+        self.log_in()
+        self.fill_cart({})
+        self.client.get("/shop/cart/")
+
+        self.api.payment_terms.assert_not_called()

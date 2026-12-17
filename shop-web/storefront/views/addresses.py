@@ -1,6 +1,4 @@
 """The delivery address book. Writes go to shop-api, which scopes every address to the token's user."""
-from urllib.parse import urlencode
-
 from django.contrib import messages
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
@@ -9,7 +7,7 @@ from django.views.decorators.http import require_POST
 
 from ..api import ApiError
 from ..countries import country_choices
-from ..decorators import shop_login_required
+from ..decorators import login_redirect, shop_login_required
 from ..forms import MAX_ADDRESSES, AddressForm, address_initial, apply_api_errors, new_address_initial
 
 NO_DEFAULT_NOTE = "You don't have a default address now."
@@ -91,9 +89,7 @@ def address_delete(request: HttpRequest, address_id: int) -> HttpResponse:
 def address_set_default(request: HttpRequest, address_id: int) -> HttpResponse:
     if not request.shop_user:
         # This view is POST-only, so send them back to the list after login, not here.
-        messages.info(request, "Please log in to continue.")
-        query = urlencode({"next": reverse("storefront:address_list")})
-        return redirect(f"{reverse('storefront:login')}?{query}")
+        return login_redirect(request, reverse("storefront:address_list"), "Please log in to continue.")
     saved = request.shop_api.set_default_address(address_id)
     messages.success(request, f"{saved['label_display']} is now your default address.")
     return redirect("storefront:address_list")

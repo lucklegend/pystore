@@ -7,6 +7,7 @@ Nothing the browser sends, and nothing in a webhook's payload, decides that an o
 what the gateway answers when asked with the secret key does.
 """
 import logging
+from decimal import Decimal
 from typing import Protocol
 
 import requests
@@ -61,6 +62,15 @@ def payments_enabled() -> bool:
     return bool(settings.PAYMONGO_SECRET_KEY)
 
 
+def minimum_order_total() -> Decimal | None:
+    """The smallest order total that can be placed, or None when there is no minimum.
+
+    F2: the minimum exists only because PayMongo can't charge less, so it applies only while payment is on.
+    The order endpoint and the payment-terms endpoint both read it here.
+    """
+    return MINIMUM_AMOUNT if payments_enabled() else None
+
+
 def get_gateway(*, budget: float | None = TIMEOUT_SECONDS) -> Gateway | None:
     """The PayMongo client for the configured secret key, or None when payment is off.
 
@@ -87,11 +97,13 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
     if pay_by is not None and timezone.now() >= pay_by:
         # The expiry job is about to cancel it; a session made now would race that.
         raise ValidationError({"detail": PAST_PAY_BY})
+    if gateway is None:
+        raise PaymentUnavailable()
+    # Checked once payment is known to be on, as minimum_order_total() has it (F2): with payment off, an order
+    # under the minimum gets the same answer as any other.
     total = order.total
     if total < MINIMUM_AMOUNT:
         raise ValidationError({"detail": BELOW_MINIMUM})
-    if gateway is None:
-        raise PaymentUnavailable()
     if live_out_of_reach(order, gateway):
         # The key can't see whether the live session was paid, so no second one is made beside it.
         raise ValidationError({"detail": LIVE_IN_TEST_MODE})

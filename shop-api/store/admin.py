@@ -1,10 +1,20 @@
+from collections.abc import Sequence
+from decimal import Decimal
+
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.db import transaction
+from django.db.models import QuerySet
+from django.forms.formsets import BaseFormSet
+from django.http import HttpRequest
+from django.utils import translation
+from django.utils.functional import Promise
 from django.utils.html import format_html_join
-from django.utils.safestring import mark_safe
+from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
+from .services import holds_paid_payment
 
 SHIPPING_FIELDS = [
     "shipping_label",
@@ -41,14 +51,47 @@ class OrderItemInline(admin.TabularInline):
 
 
 class PaymentInlineForm(forms.ModelForm):
+    """Lets staff clear needs_refund once they have refunded the payment, and never set it.
+
+    Decided from the value the page was rendered with, which the page posts back beside the box, so a
+    flag that a late payment set while the page was open is never cleared by a Save that didn't show it.
+    """
+
     class Meta:
         model = Payment
         fields = ("needs_refund",)
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        field = self.fields["needs_refund"]
+        field.show_hidden_initial = True
+        # Read before validation copies the posted value onto the instance.
+        self.flagged_now = self.instance.needs_refund
+        if self.is_bound:
+            # Missing from a page rendered before this field was posted, and from one rendered unticked,
+            # whose hidden copy is drawn disabled along with the box. Both read as rendered unticked.
+            rendered = self.data.get(self.add_initial_prefix("needs_refund"))
+            self.rendered_ticked = rendered == "True"
+        else:
+            self.rendered_ticked = self.instance.needs_refund
         # A disabled field ignores what is posted, so staff can clear the flag but never set it.
-        self.fields["needs_refund"].disabled = not self.instance.needs_refund
+        field.disabled = not self.rendered_ticked
+
+    def has_changed(self) -> bool:
+        """True only when saving clears the flag: rendered ticked, posted unticked, and still set at load.
+
+        So the formset doesn't save a payment it would only overwrite, and the admin log records no change
+        that wasn't made.
+        """
+        return self.rendered_ticked and not self["needs_refund"].data and self.flagged_now
+
+    def save(self, commit: bool = True) -> Payment:
+        # Writes the flag alone, and only if it is still set. The instance was loaded before any payment that
+        # lands meanwhile, so saving it would write its stale fields back. There is nothing to defer for
+        # commit=False.
+        if self.has_changed():
+            Payment.objects.filter(pk=self.instance.pk, needs_refund=True).update(needs_refund=False)
+        return self.instance
 
 
 class PaymentInline(admin.TabularInline):
@@ -76,20 +119,23 @@ class PaymentInline(admin.TabularInline):
     ]
     readonly_fields = [name for name in fields if name != "needs_refund"]
 
-    def has_add_permission(self, request, obj=None) -> bool:
+    def has_add_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
         return False
 
 
 class NeedsRefundFilter(admin.SimpleListFilter):
-    """Orders holding money that came in after they stopped being pending. Refund these from PayMongo's dashboard."""
+    """Orders holding money that came in after they stopped being pending, or that staff cancelled once paid.
+
+    Refund these from PayMongo's dashboard.
+    """
 
     title = _("needs refund")
     parameter_name = "needs_refund"
 
-    def lookups(self, request, model_admin):
+    def lookups(self, request: HttpRequest, model_admin: admin.ModelAdmin) -> Sequence[tuple[str, str | Promise]]:
         return [("yes", _("Yes"))]
 
-    def queryset(self, request, queryset):
+    def queryset(self, request: HttpRequest, queryset: QuerySet[Order]) -> QuerySet[Order]:
         if self.value() == "yes":
             return queryset.filter(payments__needs_refund=True).distinct()
         return queryset
@@ -101,17 +147,51 @@ class PaymentModeFilter(admin.SimpleListFilter):
     title = _("payment mode")
     parameter_name = "payment_mode"
 
-    def lookups(self, request, model_admin):
+    def lookups(self, request: HttpRequest, model_admin: admin.ModelAdmin) -> Sequence[tuple[str, str | Promise]]:
         return Payment.Mode.choices
 
-    def queryset(self, request, queryset):
+    def queryset(self, request: HttpRequest, queryset: QuerySet[Order]) -> QuerySet[Order]:
         if self.value() in Payment.Mode.values:
             return queryset.filter(payments__mode=self.value()).distinct()
         return queryset
 
 
+def refused_status_orders(request: HttpRequest) -> set[int]:
+    """The orders whose posted status OrderAdmin.save_model refused in this request."""
+    return getattr(request, "refused_status_orders", set())
+
+
+class OrderStatusForm(forms.ModelForm):
+    """The order's change form, and each changelist row's. It writes the status only if staff changed it.
+
+    The page posts the status it was rendered with beside the field. A status that store.payments changed
+    while the page was open is then kept, not overwritten by the value the page still showed.
+    """
+
+    class Meta:
+        model = Order
+        fields = ("status",)
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # Absent for staff who may only view orders.
+        if "status" in self.fields:
+            self.fields["status"].show_hidden_initial = True
+
+    def clean_status(self) -> str:
+        if "status" not in self.changed_data:
+            return self.instance.status
+        status = self.cleaned_data["status"]
+        # Pending hands the order to the expiry job and to Pay now again, with the money already taken.
+        # An order marked paid by hand, with no payment, can still go back.
+        if status == Order.Status.PENDING and holds_paid_payment(self.instance.pk):
+            raise forms.ValidationError("This order has a paid payment, so it can't go back to pending.")
+        return status
+
+
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
+    form = OrderStatusForm
     list_display = ["id", "user", "ordered_items", "order_total", "status", "payment_mode", "created_at"]
     list_filter = ["status", PaymentModeFilter, NeedsRefundFilter]
     list_editable = ["status"]
@@ -123,22 +203,127 @@ class OrderAdmin(admin.ModelAdmin):
     # The address is a copy taken at checkout, and stays as it was.
     readonly_fields = SHIPPING_FIELDS
 
-    def get_queryset(self, request):
+    def get_changelist_form(self, request: HttpRequest, **kwargs) -> type[forms.ModelForm]:
+        # The default builds a plain ModelForm, not self.form.
+        return super().get_changelist_form(request, form=self.form, **kwargs)
+
+    def save_model(self, request: HttpRequest, obj: Order, form: forms.ModelForm, change: bool) -> None:
+        """Save the order, with its status checked again under the order's lock.
+
+        A payment can land after the form was validated: on the changelist, every row is validated before the
+        transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
+        if the order's status moved since the page was rendered, and pending is still refused for an order with
+        a paid payment. Cancelling flags the order's paid payments for a refund, and leaving cancelled with a
+        payment still flagged warns staff.
+        """
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # None from a page served before the rendered status was posted. Its save gets every check but that one.
+        rendered = form.data.get(form.add_initial_prefix("status"))
+        with transaction.atomic():
+            current = Order.objects.select_for_update().get(pk=obj.pk)
+            if "status" not in form.changed_data:
+                obj.status = current.status
+            elif rendered is not None and rendered != current.status:
+                # A payment or a cancel landed since: saving would overwrite it, or re-flag a cleared refund.
+                self.refuse_status(
+                    request,
+                    obj,
+                    current,
+                    f"Order #{obj.pk} changed while you were editing it, so its status wasn't saved. "
+                    "Reload the page and try again.",
+                )
+            elif obj.status == Order.Status.PENDING and holds_paid_payment(obj.pk):
+                self.refuse_status(
+                    request,
+                    obj,
+                    current,
+                    f"Order #{obj.pk} has a paid payment, so its status was left as {current.get_status_display()}.",
+                )
+            elif obj.status == Order.Status.CANCELLED and current.status != Order.Status.CANCELLED:
+                # Only on a real cancel. A paid, unflagged payment on a cancelled order is one staff have refunded.
+                flagged = Payment.objects.filter(
+                    order_id=obj.pk, status=Payment.Status.PAID, needs_refund=False
+                ).update(needs_refund=True)
+                if flagged:
+                    self.message_user(
+                        request,
+                        f"Order #{obj.pk} has a paid payment, now marked as needing a refund. "
+                        "Refund it from PayMongo's dashboard, then untick Needs refund.",
+                        messages.WARNING,
+                    )
+            if (
+                current.status == Order.Status.CANCELLED
+                and obj.status != Order.Status.CANCELLED
+                and Payment.objects.filter(order_id=obj.pk, needs_refund=True).exists()
+            ):
+                self.message_user(
+                    request,
+                    f"Order #{obj.pk} still has a payment marked as needing a refund. "
+                    "Untick it if no refund is due.",
+                    messages.WARNING,
+                )
+            super().save_model(request, obj, form, change)
+
+    def refuse_status(self, request: HttpRequest, order: Order, current: Order, reason: str) -> None:
+        """Keep the order's status as it is in the database, and tell staff why.
+
+        The order is noted on the request, so construct_change_message and message_user don't claim the status
+        changed.
+        """
+        order.status = current.status
+        request.refused_status_orders = {*refused_status_orders(request), order.pk}
+        self.message_user(request, reason, messages.ERROR)
+
+    def construct_change_message(
+        self, request: HttpRequest, form: forms.ModelForm, formsets: list[BaseFormSet] | None, add: bool = False
+    ) -> list[dict]:
+        """Django's history entry for the save, without a status change save_model refused.
+
+        Called on the change page and for each changelist row. Whatever else the save changed stays in.
+        """
+        message = super().construct_change_message(request, form, formsets, add)
+        if form.instance.pk not in refused_status_orders(request):
+            return message
+        # The status was changed on the form, so the order's own entry is there, first, naming the fields it
+        # changed by their untranslated labels. The inlines' entries follow it.
+        own, *inlines = message
+        with translation.override(None):
+            status = str(form.fields["status"].label)
+        kept = [label for label in own["changed"]["fields"] if label != status]
+        return ([{"changed": {"fields": kept}}] if kept else []) + inlines
+
+    def message_user(
+        self,
+        request: HttpRequest,
+        message: str,
+        level: int | str = messages.INFO,
+        extra_tags: str = "",
+        fail_silently: bool = False,
+    ) -> None:
+        # Django's "was changed successfully", on either page, would contradict the refusal shown beside it. The
+        # changelist's count would include the refused rows, so it goes too: the rows saved show their new status.
+        if level == messages.SUCCESS and refused_status_orders(request):
+            return
+        super().message_user(request, message, level, extra_tags, fail_silently)
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[Order]:
         # One query for every listed order's items, and one for their payments, rather than one per row.
         return super().get_queryset(request).select_related("user").prefetch_related("items__product", "payments")
 
     @admin.display(description=_("Items"))
-    def ordered_items(self, order: Order):
+    def ordered_items(self, order: Order) -> SafeString:
         return format_html_join(
             mark_safe("<br>"), "{} × {}", ((item.quantity, item.product.name) for item in order.items.all())
         )
 
     @admin.display(description=_("Total"))
-    def order_total(self, order: Order):
+    def order_total(self, order: Order) -> Decimal:
         return order.total
 
     @admin.display(description=_("Payment mode"))
-    def payment_mode(self, order: Order):
+    def payment_mode(self, order: Order) -> str:
         # Empty for an order with no payment, which the admin shows as its empty-value dash.
         modes = {payment.mode for payment in order.payments.all()}
         return ", ".join(str(label) for value, label in Payment.Mode.choices if value in modes)

@@ -198,6 +198,10 @@ class ShopApi:
         """Ask shop-api for a PayMongo checkout page for the order: {"checkout_url": "https://..."}."""
         return self._request("POST", f"orders/{order_id}/pay/")
 
+    def payment_terms(self) -> dict:
+        """Whether payment is on, and its minimum: {"enabled": bool, "currency": "PHP", "minimum_total": "20.00" | None}."""
+        return self._request("GET", "payments/terms/")
+
     def check_payment(self, order_id: int) -> dict:
         """Have shop-api ask PayMongo whether the order is paid. Returns the order, as get_order does."""
         return self._request("POST", f"orders/{order_id}/payment/check/")

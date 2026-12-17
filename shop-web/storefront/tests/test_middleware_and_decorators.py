@@ -4,7 +4,7 @@ from django.http import HttpResponse
 from django.test import RequestFactory, override_settings
 
 from storefront.api import ApiError
-from storefront.decorators import shop_login_required, shop_staff_required
+from storefront.decorators import login_redirect, shop_login_required, shop_staff_required
 from storefront.session import TOKEN_KEY, USER_KEY
 
 from .helpers import CUSTOMER, STAFF, StorefrontTestCase, page, product
@@ -85,6 +85,16 @@ class DecoratorTests(StorefrontTestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/account/login/?next=%2Fshop%2Forders%2F%3Fpage%3D2")
+
+    def test_login_redirect_flashes_the_message_and_encodes_next(self):
+        request = self.factory.get("/")
+        request.session = self.client.session
+        request._messages = FallbackStorage(request)
+
+        response = login_redirect(request, "/shop/orders/?a=1&b=2", "Please log in.")
+
+        self.assertEqual(response["Location"], "/account/login/?next=%2Fshop%2Forders%2F%3Fa%3D1%26b%3D2")
+        self.assertEqual([str(m) for m in request._messages], ["Please log in."])
 
     def test_login_required_lets_users_through(self):
         response = self.call(shop_login_required(self.view), CUSTOMER)
