@@ -464,9 +464,14 @@ class OrderViewTests(StorefrontTestCase):
 
     def test_order_detail_offers_cancel_only_while_pending(self):
         self.log_in()
-        for status, can_cancel in (("pending", True), ("shipped", False)):
-            with self.subTest(status=status):
-                self.api.get_order.return_value = order(7, status=status)
+        paid = {"status": "paid", "method": "gcash", "paid_at": "2099-01-03T03:04:05Z"}
+        for status, payment, can_cancel in (
+            ("pending", None, True),
+            ("shipped", None, False),
+            ("pending", paid, False),
+        ):
+            with self.subTest(status=status, paid=payment is not None):
+                self.api.get_order.return_value = order(7, status=status, payment=payment)
 
                 response = self.client.get("/shop/orders/7/")
 

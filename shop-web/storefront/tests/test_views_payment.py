@@ -46,12 +46,12 @@ class PaymentStateTests(StorefrontTestCase):
     def test_pending_own_order_before_its_deadline_is_payable(self):
         state = payment_state(order(pay_by="2026-06-01T12:00:01Z"), ALICE, NOW)
 
-        self.assertEqual(state, {"overdue": False, "payable": True})
+        self.assertEqual(state, {"overdue": False, "payable": True, "settled": False})
 
     def test_the_deadline_itself_is_overdue(self):
         state = payment_state(order(pay_by="2026-06-01T12:00:00Z"), ALICE, NOW)
 
-        self.assertEqual(state, {"overdue": True, "payable": False})
+        self.assertEqual(state, {"overdue": True, "payable": False, "settled": False})
 
     def test_someone_elses_order_is_not_payable_even_for_staff(self):
         state = payment_state(order(), {"username": STAFF["username"]}, NOW)
@@ -63,7 +63,19 @@ class PaymentStateTests(StorefrontTestCase):
             with self.subTest(status=status):
                 state = payment_state(order(status=status, pay_by=None), ALICE, NOW)
 
-                self.assertEqual(state, {"overdue": False, "payable": False})
+                self.assertEqual(state, {"overdue": False, "payable": False, "settled": False})
+
+    def test_a_pending_order_holding_a_paid_payment_is_settled_and_not_payable(self):
+        paid = {"status": "paid", "method": "gcash", "paid_at": "2026-06-01T11:00:00Z"}
+
+        state = payment_state(order(pay_by="2026-06-01T12:00:01Z", payment=paid), ALICE, NOW)
+
+        self.assertEqual(state, {"overdue": False, "payable": False, "settled": True})
+
+    def test_an_open_payment_on_a_pending_order_is_not_settled(self):
+        state = payment_state(order(payment={"status": "open", "method": "", "paid_at": None}), ALICE, NOW)
+
+        self.assertEqual(state, {"overdue": False, "payable": True, "settled": False})
 
     def test_an_unreadable_deadline_does_not_make_an_order_overdue(self):
         self.assertFalse(payment_state(order(pay_by="soon"), ALICE, NOW)["overdue"])
@@ -180,6 +192,18 @@ class PaymentReturnTests(StorefrontTestCase):
         self.assertNotIn("Thanks", self.messages(response)[0])
         self.assertIn("We haven't received your payment for order #7 yet.", self.messages(response)[0])
 
+    def test_a_pending_order_holding_a_paid_payment_says_the_payment_was_received(self):
+        paid = {"status": "paid", "method": "gcash", "paid_at": "2026-06-01T11:00:00Z"}
+        for query in ("", "?from=cancel"):
+            with self.subTest(query=query):
+                response = self.come_back(order(7, payment=paid), query)
+
+                # The client's session keeps the earlier subtest's flash, so only the newest one is read.
+                self.assertEqual(
+                    self.messages(response)[-1],
+                    "We've received your payment for order #7. We're checking the order and will update it soon.",
+                )
+
     def test_leaving_the_payment_page_has_its_own_wording(self):
         response = self.come_back(order(7), "?from=cancel")
 
@@ -284,6 +308,16 @@ class OrderPageTests(StorefrontTestCase):
 
         self.assertIn("we&#x27;ll refund your payment", self.show(paid).replace("'", "&#x27;"))
 
+    def test_a_pending_order_holding_a_paid_payment_offers_no_pay_and_says_it_was_received(self):
+        paid = {"status": "paid", "method": "gcash", "paid_at": "2099-01-03T03:04:05Z"}
+
+        html = self.show(order(7, payment=paid))
+
+        self.assertIn("We&#x27;ve received your payment. We&#x27;re checking this order", html.replace("'", "&#x27;"))
+        self.assertNotIn("Pay now", html)
+        self.assertNotIn("Not paid yet", html)
+        self.assertNotIn("Check for your payment", html)
+
     def test_order_list_offers_pay_only_on_payable_orders(self):
         self.log_in()
         self.api.list_orders.return_value = page(
@@ -293,6 +327,15 @@ class OrderPageTests(StorefrontTestCase):
         orders = self.client.get("/shop/orders/").context["orders"]
 
         self.assertEqual({o["id"]: o["payable"] for o in orders}, {7: True, 8: False, 9: False})
+
+    def test_order_list_offers_no_pay_on_a_pending_order_holding_a_paid_payment(self):
+        self.log_in()
+        paid = {"status": "paid", "method": "gcash", "paid_at": "2099-01-03T03:04:05Z"}
+        self.api.list_orders.return_value = page([order(7, payment=paid)])
+
+        response = self.client.get("/shop/orders/")
+
+        self.assertNotContains(response, "Pay for order #7")
 
 
 class CartMinimumTests(StorefrontTestCase):

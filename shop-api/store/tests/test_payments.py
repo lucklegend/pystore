@@ -8,6 +8,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 
 from store.models import Order, Payment
 from store.payments import (
+    ALREADY_PAID,
     BELOW_MINIMUM,
     LIVE_IN_TEST_MODE,
     NOT_PENDING,
@@ -15,6 +16,7 @@ from store.payments import (
     PaymentUnavailable,
     check_payment,
     confirm_session,
+    mark_paid,
     sessions_to_check,
     start_payment,
 )
@@ -263,6 +265,19 @@ class NoGatewayCallInsideATransactionTests(TransactionTestCase):
 
         self.assertIn("cs_late", gateway.called("expire"))
         self.assertGreaterEqual(len(gateway.calls), 5)
+        self.assertEqual(gateway.in_transaction, [False] * len(gateway.calls))
+
+    def test_a_session_made_as_a_paid_payment_lands_is_closed_outside_a_transaction(self):
+        user = make_user()
+        order = make_order(user, [(make_product(price="10.00"), 3)])
+        make_payment(order, "cs_old", status="expired", age_minutes=5)
+        gateway = FakeGateway()
+        gateway.during_create = lambda: Payment.objects.filter(session_id="cs_old").update(status=Payment.Status.PAID)
+
+        with self.assertRaises(ValidationError):
+            start_payment(order, user, gateway)
+
+        self.assertEqual(gateway.called("expire"), ["cs_new1"])
         self.assertEqual(gateway.in_transaction, [False] * len(gateway.calls))
 
     def test_the_fake_does_see_a_surrounding_transaction(self):
@@ -557,3 +572,117 @@ class CancelWithPaymentsTests(PaymentTestCase):
                 self.assertEqual(Order.objects.get(pk=order.pk).status, Order.Status.PENDING)
                 self.assertEqual(product.stock, 10)
                 self.assertEqual((payment.status, payment.needs_refund), ("paid", False))
+
+
+class PendingOrderHoldingAPaidPaymentTests(PaymentTestCase):
+    """0012: an order put back to pending by hand after it was paid can't be paid again, and money that still
+    reaches it is flagged for a refund, leaving the order pending for staff."""
+
+    def setUp(self):
+        super().setUp()
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, age_minutes=10)
+
+    def refunds(self) -> list[tuple[str, str, bool]]:
+        payments = Payment.objects.filter(order=self.order).order_by("created_at", "pk")
+        return list(payments.values_list("session_id", "status", "needs_refund"))
+
+    def test_pay_is_refused_under_any_key_before_the_gateway_is_called(self):
+        keys = {"test": FakeGateway(), "live": FakeGateway(live=True), "none": None}
+        for key, gateway in keys.items():
+            with self.subTest(key=key):
+                order = make_order(self.user, [(make_product(price="10.00"), 3)])
+                make_payment(order, f"cs_paid_{key}", mode="live" if key == "live" else "test", status="paid")
+
+                with self.assertRaises(ValidationError) as caught:
+                    start_payment(order, self.user, gateway)
+
+                self.assertEqual(self.detail(caught), ALREADY_PAID)
+                self.assertEqual(Order.objects.get(pk=order.pk).status, Order.Status.PENDING)
+                self.assertEqual(
+                    list(Payment.objects.filter(order=order).values_list("session_id", "status", "needs_refund")),
+                    [(f"cs_paid_{key}", "paid", False)],
+                )
+                if gateway is not None:
+                    self.assertEqual(gateway.calls, [])
+
+    def test_the_refusal_wins_over_a_past_pay_by_and_the_minimum(self):
+        late = timezone.now() - timedelta(hours=settings.UNPAID_ORDER_HOURS, seconds=1)
+        Order.objects.filter(pk=self.order.pk).update(created_at=late)
+        small = make_order(self.user, [(make_product(price="19.99"), 1)])
+        make_payment(small, "cs_small_paid", status=Payment.Status.PAID)
+
+        for name, order in (("past pay_by", self.reload()), ("under the minimum", small)):
+            with self.subTest(name):
+                with self.assertRaises(ValidationError) as caught:
+                    start_payment(order, self.user, self.gateway)
+
+                self.assertEqual(self.detail(caught), ALREADY_PAID)
+        self.assertEqual(self.gateway.calls, [])
+
+    def test_a_paid_payment_recorded_during_the_create_refuses_and_closes_the_new_session(self):
+        other = make_order(self.user, [(make_product(price="10.00"), 3)])
+        make_payment(other, "cs_old", status=Payment.Status.EXPIRED, age_minutes=5)
+        self.gateway.during_create = lambda: Payment.objects.filter(session_id="cs_old").update(
+            status=Payment.Status.PAID
+        )
+
+        with self.assertRaises(ValidationError) as caught:
+            start_payment(other, self.user, self.gateway)
+
+        self.assertEqual(self.detail(caught), ALREADY_PAID)
+        self.assertEqual(Order.objects.get(pk=other.pk).status, Order.Status.PENDING)
+        self.assertEqual(
+            dict(Payment.objects.filter(order=other).values_list("session_id", "status")),
+            {"cs_old": "paid", "cs_new1": "expired"},
+        )
+        self.assertEqual(self.gateway.called("expire"), ["cs_new1"])
+        self.assertEqual(self.gateway.sessions["cs_new1"].status, "expired")
+
+    def test_money_found_by_a_check_is_flagged_and_the_order_stays_pending(self):
+        make_payment(self.order, "cs_open", age_minutes=5)
+        self.gateway.add("cs_open")
+        self.gateway.pay("cs_open")
+
+        check_payment(self.order, self.gateway)
+
+        self.assertEqual(self.reload().status, Order.Status.PENDING)
+        self.assertEqual(self.refunds(), [("cs_paid", "paid", False), ("cs_open", "paid", True)])
+
+    def test_money_confirmed_by_the_webhook_is_flagged_and_the_order_stays_pending(self):
+        make_payment(self.order, "cs_open", age_minutes=5)
+        self.gateway.add("cs_open")
+        self.gateway.pay("cs_open")
+
+        confirm_session("cs_open", self.gateway)
+
+        self.assertEqual(self.reload().status, Order.Status.PENDING)
+        self.assertEqual(self.refunds(), [("cs_paid", "paid", False), ("cs_open", "paid", True)])
+
+    def test_two_sessions_paid_at_once_are_both_flagged(self):
+        make_payment(self.order, "cs_first", age_minutes=5)
+        make_payment(self.order, "cs_second", age_minutes=1)
+        for session_id in ("cs_first", "cs_second"):
+            self.gateway.add(session_id)
+            self.gateway.pay(session_id)
+
+        check_payment(self.order, self.gateway)
+
+        self.assertEqual(self.reload().status, Order.Status.PENDING)
+        self.assertEqual(
+            self.refunds(),
+            [("cs_paid", "paid", False), ("cs_first", "paid", True), ("cs_second", "paid", True)],
+        )
+
+    def test_recording_the_flagged_payment_again_changes_nothing(self):
+        # A webhook and a return check that both read the payment before either recorded it.
+        payment = make_payment(self.order, "cs_open", age_minutes=5)
+        self.gateway.add("cs_open")
+        self.gateway.pay("cs_open")
+        check_payment(self.order, self.gateway)
+        first = Payment.objects.get(session_id="cs_open").paid_at
+
+        self.assertFalse(mark_paid(payment, self.gateway.sessions["cs_open"]))
+
+        self.assertEqual(Payment.objects.get(session_id="cs_open").paid_at, first)
+        self.assertEqual(self.reload().status, Order.Status.PENDING)
+        self.assertEqual(self.refunds(), [("cs_paid", "paid", False), ("cs_open", "paid", True)])
