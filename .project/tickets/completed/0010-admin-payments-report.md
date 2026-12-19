@@ -62,7 +62,7 @@ transaction and what would be the reference number for the completed transaction
   "Mark selected payments as refunded" action, behind a confirmation page, sets `Payment.refunded_at`, clears
   `needs_refund` and writes a history entry. It can't be undone in the admin.
 - **A refunded payment no longer counts as paid:** `holds_paid_payment` ignores it, so it doesn't block Pay, cancelling,
-  expiry or setting the order back to pending. This settles the 0012 note above.
+  expiry or setting a paid or shipped order back to pending. This settles the 0012 note above.
 - **Shoppers** see "PayMongo reference: pay_…" on the order page, and the refund date once refunded (`serializers.py`,
   shop-web `storefront/views/shop.py`, `_order_payment.html`).
 - **shop-api runs on Manila time** (`TIME_ZONE`), so the report's days match the shop's. The database still stores UTC.
@@ -92,4 +92,16 @@ Reviews:
 - Left as is: a malformed selection in the refund action gives staff a 500 and writes nothing; `LoginSession` rows
   outlive ended sessions (older than this ticket).
 - The lock order between a refund and a late payment was checked by reading, not by a concurrent test.
-- No code review ran on this branch.
+
+### Code-review correction round 1 (2026-12-19)
+
+The code review of PR #13 had two findings. Both were fixed, each with tests seen failing first. The fixes were not
+re-reviewed.
+
+- CR-1: a cancelled order whose payment was refunded could be set back to pending, and a second cancel returned its stock
+  again (0013's bug). The order admin now refuses Cancelled → Pending for every order, checked again under the order's
+  lock. Staff can't undo a mistaken cancel that way: the shopper orders again. What remains is in 0013.
+- CR-2: a payment staff had confirmed as refunded was skipped, with a wrong message, if it stopped matching the list's
+  filter while the confirmation page was open. The confirmed ids are now marked directly, not through the filtered list.
+
+shop-api 793 OK, shop-web 395 OK after the fixes.

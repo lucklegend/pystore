@@ -34,8 +34,16 @@ older checks. The review's probe showed such a page can set a shopper-cancelled 
 was already returned, which is this ticket's bug. Once pre-0011 pages have expired (Django's default session age is two
 weeks), consider refusing a save that posts no rendered status.
 
-## Related, from 0010 (2026-12-19)
+## Partly fixed in 0010 (2026-12-19)
 
-0010 lets staff record a refund, and a refunded payment no longer counts as paid. So a cancelled order whose payment was
-refunded can now be set back to `pending` too, where the paid-payment guard stopped it before. Cancelling or expiring it
-again returns its stock a second time.
+0010's code review (CR-1) found that recording a refund made this bug easier to reach: a refunded payment no longer counts
+as paid, so it stopped blocking the move back to `pending`. The user chose to refuse Cancelled → Pending in the admin,
+for every cancelled order, refunded or not. That closes the steps under "The bug", and the stale page described above.
+
+Still open:
+
+- **Two steps get around it.** Staff can set a cancelled order to Paid, and then to Pending when no unrefunded payment is
+  on it. A later cancel still returns the stock a second time.
+- **Cancelled → Paid or Shipped doesn't take the stock back,** so the stock is overstated by that order once it ships.
+- Nothing records whether an order's stock has been returned. A cancel by staff in the admin doesn't return it, and a
+  cancel by the shopper or the expiry job does. A full fix probably needs that recorded on the order.
