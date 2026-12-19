@@ -33,3 +33,9 @@ database. A page that doesn't post its rendered status (any admin page opened be
 older checks. The review's probe showed such a page can set a shopper-cancelled order back to `pending` after its stock
 was already returned, which is this ticket's bug. Once pre-0011 pages have expired (Django's default session age is two
 weeks), consider refusing a save that posts no rendered status.
+
+## Related, from 0010 (2026-12-19)
+
+0010 lets staff record a refund, and a refunded payment no longer counts as paid. So a cancelled order whose payment was
+refunded can now be set back to `pending` too, where the paid-payment guard stopped it before. Cancelling or expiring it
+again returns its stock a second time.

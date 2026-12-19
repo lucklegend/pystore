@@ -51,3 +51,45 @@ transaction and what would be the reference number for the completed transaction
 
   The planner should decide whether to add a refunded state, or a refunded-at/amount on `Payment`, and whether
   `holds_paid_payment` should then ignore refunded payments.
+
+## Delivered (2026-12-19)
+
+- **Payments list** (`shop-api/store/payment_admin.py`, `payment_report.py`, `templates/admin/store/payment/`): Store →
+  Payments in `/admin/` lists every checkout session, with filters by status, method, mode, paid date, refund and
+  "Pending, already paid", a paid-date drill-down, and search by order number, `pay_` or `cs_` id. Totals cover the
+  filtered list, one row per mode and currency: received, refunded, awaiting refund, net. Payments are read-only.
+- **Recording refunds** (`payments.py` `mark_refunded`, `refund_action.py`, migration `0005_payment_refunded_at`): the
+  "Mark selected payments as refunded" action, behind a confirmation page, sets `Payment.refunded_at`, clears
+  `needs_refund` and writes a history entry. It can't be undone in the admin.
+- **A refunded payment no longer counts as paid:** `holds_paid_payment` ignores it, so it doesn't block Pay, cancelling,
+  expiry or setting the order back to pending. This settles the 0012 note above.
+- **Shoppers** see "PayMongo reference: pay_…" on the order page, and the refund date once refunded (`serializers.py`,
+  shop-web `storefront/views/shop.py`, `_order_payment.html`).
+- **shop-api runs on Manila time** (`TIME_ZONE`), so the report's days match the shop's. The database still stores UTC.
+- **Login fix** (`accounts/signals.py`): signing in over another user's session gave a 500. Older than this ticket;
+  its tests exposed it.
+- **shop-api README:** recording a refund, and the Payments list.
+- Tests: `test_admin_payment_report.py`, `test_payment_report.py`, `test_refund_action.py`,
+  `test_migration_payment_refund.py`, and additions to the existing payment, order-status, expiry, login and shop-web
+  tests. At the merge gate: shop-api 787 OK, shop-web 395 OK.
+
+Decisions the diff doesn't explain:
+
+- The user chose that every active staff user and superuser sees the report and can record refunds, with no permission
+  to grant. That includes staff who only work in the CMS. The order API shows staff the same references.
+- Test-mode payments are listed and totalled on their own row, never hidden or added to live money.
+- A plain number in the search finds only that order (the user, 2026-12-19). PayMongo ids are full of digits, so matching
+  them too listed unrelated payments.
+- The list accepts only the lookups in `LIST_LOOKUPS`. A new filter's parameter has to be added there.
+- CSV export and PayMongo's fee and net amounts were left out.
+- Rolling back migration 0005 drops the recorded refund dates. The admin history entries remain.
+
+Reviews:
+
+- Security review ran on S1, S2, S4 and S8, and on the login fix: each cleared with notes. S2's two low findings (a hidden
+  checkout link could be guessed, and the server tied up, through list lookups) were fixed with `LIST_LOOKUPS`, and the
+  fix was not sent back for review.
+- Left as is: a malformed selection in the refund action gives staff a 500 and writes nothing; `LoginSession` rows
+  outlive ended sessions (older than this ticket).
+- The lock order between a refund and a late payment was checked by reading, not by a concurrent test.
+- No code review ran on this branch.
