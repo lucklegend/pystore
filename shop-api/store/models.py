@@ -130,8 +130,18 @@ class Order(models.Model):
         SHIPPED = "shipped", "Shipped"
         CANCELLED = "cancelled", "Cancelled"
 
+    class StockState(models.TextChoices):
+        HELD = "held", "Held"
+        RETURNED = "returned", "Returned"
+        SHIPPED = "shipped", "Shipped"
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="orders")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    # Where the order's stock is. The status can't say: staff can set a shipped or cancelled order back to paid.
+    # Written only by store.services.move_stock.
+    stock_state = models.CharField(
+        max_length=10, choices=StockState.choices, default=StockState.HELD, editable=False
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     # The delivery address is copied at checkout, like OrderItem.unit_price, so editing or deleting
     # the saved address doesn't rewrite past orders. Blank on orders placed before addresses existed.
@@ -237,11 +247,15 @@ class Payment(models.Model):
     currency = models.CharField(max_length=3)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     method = models.CharField(max_length=20, choices=Method.choices, blank=True)
-    provider_payment_id = models.CharField(max_length=100, blank=True)
-    # Money arrived for an order that was no longer pending. Staff refund it from the provider's dashboard.
+    provider_payment_id = models.CharField(max_length=100, blank=True, verbose_name="PayMongo reference")
+    # Waiting for a refund: money arrived for an order that was no longer pending, or that already held an
+    # unrefunded paid payment. Staff refund it from the provider's dashboard, and recording the refund clears it.
     needs_refund = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    # Set when staff record that they refunded the whole payment in the provider's dashboard. A refunded
+    # payment keeps status paid, which is what the provider still reports about its session.
+    refunded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

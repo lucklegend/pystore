@@ -7,6 +7,8 @@ Nothing the browser sends, and nothing in a webhook's payload, decides that an o
 what the gateway answers when asked with the secret key does.
 """
 import logging
+from collections.abc import Iterable
+from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -89,8 +91,8 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
     """Return the checkout URL for the user's own pending order: its open session's if it has one, else a new one.
 
     Another user's order is a 404, for staff too: nobody pays someone else's order. A pending order that
-    already holds a paid payment (put back to pending by hand) is refused with ALREADY_PAID, before any
-    gateway call, and again under the order lock once the new session is made.
+    already holds an unrefunded paid payment (put back to pending by hand) is refused with ALREADY_PAID,
+    before any gateway call, and again under the order lock once the new session is made.
     """
     if order.user_id != user.pk:
         raise NotFound()
@@ -286,11 +288,13 @@ def live_out_of_reach(order: Order, gateway: Gateway) -> bool:
 
 
 def holds_paid_payment(order_id: int | None) -> bool:
-    """Whether money was taken for the order, so cancelling it or putting it back to pending would reverse a sale.
+    """Whether the order holds an unrefunded paid payment, so cancelling it or putting it back to pending would
+    reverse a sale.
 
-    None, for an order not saved yet, holds nothing.
+    A refunded payment no longer counts: its money has gone back to the shopper. None, for an order not
+    saved yet, holds nothing.
     """
-    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID).exists()
+    return Payment.objects.filter(order_id=order_id, status=Payment.Status.PAID, refunded_at__isnull=True).exists()
 
 
 def retrieve(gateway: Gateway, session_id: str) -> SessionState:
@@ -321,8 +325,8 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
     """Record the payment as paid, and its order too if the order is still pending.
 
     Money that reaches an order no longer pending (cancelled while the PayMongo page was open, or
-    already paid through another session), or still pending but already holding another paid payment
-    (staff put a paid order back to pending), stays recorded, with needs_refund set for staff to act on.
+    already paid through another session), or still pending but already holding another unrefunded paid
+    payment (staff put a paid order back to pending), stays recorded, with needs_refund set for staff to act on.
     The order's status is then left alone.
     Locks the order, then the payment, so a webhook and a return check landing together record it once.
     Returns True if this call marked the order paid.
@@ -345,3 +349,28 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
             current.needs_refund = True
         current.save()
     return order_paid
+
+
+def mark_refunded(payment_ids: Iterable[int], *, now: datetime | None = None) -> list[Payment]:
+    """Record that staff refunded these payments in full from the provider's dashboard, and clear needs_refund.
+
+    Only paid payments not yet refunded are marked. The rest are skipped, and one already refunded keeps
+    its first refunded_at. The gateway isn't asked: PayMongo still reports a refunded session paid.
+    Locks the orders, then the payments, the order mark_paid locks them in, so a refund and a late
+    payment on the same order are recorded one after the other. Returns the payments it marked.
+    """
+    ids = list(payment_ids)
+    refunded_at = now or timezone.now()
+    with transaction.atomic():
+        # Read only to take the locks. Every selected payment's order, not only the paid ones', so a
+        # payment paid since the caller looked still has its order locked before it is marked.
+        order_ids = Payment.objects.filter(pk__in=ids).values("order_id")
+        list(Order.objects.select_for_update().filter(pk__in=order_ids).order_by("pk"))
+        marked = list(
+            Payment.objects.select_for_update()
+            .filter(pk__in=ids, status=Payment.Status.PAID, refunded_at__isnull=True)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        Payment.objects.filter(pk__in=marked).update(refunded_at=refunded_at, needs_refund=False)
+    return list(Payment.objects.select_related("order").filter(pk__in=marked))

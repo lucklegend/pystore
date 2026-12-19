@@ -33,3 +33,27 @@ database. A page that doesn't post its rendered status (any admin page opened be
 older checks. The review's probe showed such a page can set a shopper-cancelled order back to `pending` after its stock
 was already returned, which is this ticket's bug. Once pre-0011 pages have expired (Django's default session age is two
 weeks), consider refusing a save that posts no rendered status.
+
+## Fixed in 0010 (2026-12-19)
+
+0010's code review (CR-1) found that recording a refund made this bug easier to reach: a refunded payment no longer counts
+as paid, so it stopped blocking the move back to `pending`. The user chose to refuse Cancelled → Pending in the admin,
+for every cancelled order, refunded or not. That closes the steps under "The bug", and the stale page described above.
+
+The third review of PR #13 found the ways around that refusal, and the user asked for them to be fixed there:
+
+- Each order records whether its stock is held, returned or shipped (`Order.stock_state`, migration
+  `0006_order_stock_state`). `services.move_stock` moves stock on every status change, in the admin, the shopper's cancel
+  and the expiry job. So stock is returned once at most, and never after shipping.
+- A cancel by staff in the admin now returns the stock. Before, it didn't.
+- Setting a cancelled order to Paid or Shipped takes the stock again, and is refused if there isn't enough.
+- An order that was shipped by mistake and then cancelled doesn't get its stock back by itself. The admin warns staff to
+  add it by hand.
+
+Decisions the diff doesn't explain:
+
+- Existing cancelled orders are recorded as returned, though staff cancels before this didn't return stock. Nothing tells
+  the two apart, and this choice can't return stock twice. Past stock counts are not corrected.
+- Cancelled or Shipped → Pending stays refused, as the user chose, though the stock would now be right either way.
+
+Not covered: deleting an item from an order in the admin doesn't return its stock. That is older than this ticket.

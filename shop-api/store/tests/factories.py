@@ -43,9 +43,17 @@ def make_product(
     )
 
 
+# Where an order's stock is in each status, for one that went there directly.
+STOCK_STATES = {
+    Order.Status.SHIPPED: Order.StockState.SHIPPED,
+    Order.Status.CANCELLED: Order.StockState.RETURNED,
+}
+
+
 def make_order(user, items: list[tuple[Product, int]], *, status: str = Order.Status.PENDING) -> Order:
     """Build an order directly, bypassing stock reservation."""
-    order = Order.objects.create(user=user, status=status)
+    stock_state = STOCK_STATES.get(status, Order.StockState.HELD)
+    order = Order.objects.create(user=user, status=status, stock_state=stock_state)
     for product, quantity in items:
         OrderItem.objects.create(order=order, product=product, quantity=quantity, unit_price=product.price)
     return order

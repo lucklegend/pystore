@@ -3,7 +3,7 @@
   <section class="card payment-card" aria-labelledby="payment-heading">
     <div class="card-body">
       <h2 id="payment-heading">Payment</h2>
-      {% if order.status == "cancelled" and payment.status == "paid" %}
+      {% if order.status == "cancelled" and payment.status == "paid" and not payment.refunded_at %}
         <p class="message warning">This order was cancelled, and we'll refund your payment.</p>
       {% endif %}
       <p class="payment-summary">
@@ -18,7 +18,7 @@
           {% endif %}
         {% elif payment.status == "paid" %}
           {% with method=payment.method|payment_method %}
-            Paid{% if method %} by {{ method }}{% endif %}{% if payment.paid_at %} on {{ payment.paid_at|local_datetime }}{% endif %}.
+            Paid{% if method %} by {{ method }}{% endif %}{% if payment.paid_at %} on {{ payment.paid_at|local_datetime }}{% endif %}.{% if payment.refunded_at %} Refunded on {{ payment.refunded_at|local_datetime }}.{% endif %}
           {% endwith %}
         {% elif order.status == "cancelled" %}
           This order was cancelled before it was paid. Nothing was charged.
@@ -26,6 +26,11 @@
           Paid.
         {% endif %}
       </p>
+      {% if payment.status == "paid" and payment.provider_payment_id %}
+        <p class="small muted payment-reference">
+          {% if order.status == "pending" and payment.refunded_at %}Your last payment was refunded on {{ payment.refunded_at|local_datetime }}. {% endif %}PayMongo reference: <span class="reference">{{ payment.provider_payment_id }}</span>
+        </p>
+      {% endif %}
       {% if order.status == "pending" and payment.status == "open" %}
         <p class="small">Already paid? <a href="{% url 'storefront:order_payment_return' order.id %}">Check for your payment</a></p>
       {% endif %}

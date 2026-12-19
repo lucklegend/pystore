@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 from datetime import timedelta
+from itertools import permutations
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -13,7 +14,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from store.models import Order, Payment
-from store.payments import ALREADY_PAID, BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY
+from store.payments import ALREADY_PAID, BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY, holds_paid_payment
 
 from .factories import make_address, make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
@@ -603,3 +604,125 @@ class OrderPaymentFieldTests(PaymentApiTestCase):
         Order.objects.filter(pk=self.order.pk).update(status=Order.Status.CANCELLED)
 
         self.assertEqual(self.payment_field()["status"], Payment.Status.PAID)
+
+    def test_shows_the_reference_and_no_refund_of_a_paid_payment(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, provider_payment_id="pay_123", paid_at=timezone.now())
+
+        field = self.payment_field()
+
+        self.assertEqual(field["provider_payment_id"], "pay_123")
+        self.assertIsNone(field["refunded_at"])
+
+    def test_an_unpaid_payment_shows_an_empty_reference_and_no_refund(self):
+        make_payment(self.order, "cs_open")
+
+        field = self.payment_field()
+
+        self.assertEqual(field["provider_payment_id"], "")
+        self.assertIsNone(field["refunded_at"])
+
+    def test_exposes_only_the_whitelisted_fields(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, needs_refund=True, paid_at=timezone.now())
+
+        self.assertEqual(set(self.payment_field()), {"status", "method", "paid_at", "provider_payment_id", "refunded_at"})
+
+    def test_shows_the_unflagged_paid_payment_over_a_newer_flagged_one(self):
+        make_payment(self.order, "cs_first", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_first")
+        make_payment(self.order, "cs_second", status=Payment.Status.PAID, needs_refund=True, provider_payment_id="pay_second")
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_first")
+
+    def test_shows_an_unrefunded_paid_payment_over_a_refunded_one(self):
+        make_payment(
+            self.order, "cs_old", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_old",
+            refunded_at=timezone.now(),
+        )
+        make_payment(self.order, "cs_new", status=Payment.Status.PAID, age_minutes=20, provider_payment_id="pay_new")
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_new")
+
+    def test_a_pending_order_shows_a_newer_open_session_over_its_refunded_payment(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=timezone.now())
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+
+        field = self.payment_field()
+
+        self.assertEqual(field["status"], Payment.Status.OPEN)
+        self.assertIsNone(field["refunded_at"])
+
+    def test_a_pending_order_shows_the_refunded_payment_over_a_newer_expired_session(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=timezone.now())
+        make_payment(self.order, "cs_expired", status=Payment.Status.EXPIRED)
+
+        field = self.payment_field()
+
+        self.assertEqual(field["status"], Payment.Status.PAID)
+        self.assertIsNotNone(field["refunded_at"])
+
+    def test_a_cancelled_order_shows_the_refunded_payment_over_a_newer_open_session(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=timezone.now())
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+        Order.objects.filter(pk=self.order.pk).update(status=Order.Status.CANCELLED)
+
+        field = self.payment_field()
+
+        self.assertEqual(field["status"], Payment.Status.PAID)
+        self.assertIsNotNone(field["refunded_at"])
+
+    def test_another_shoppers_order_is_a_404_and_shows_no_payment(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, provider_payment_id="pay_123")
+        self.client.force_authenticate(make_user())
+
+        response = self.client.get(f"/api/orders/{self.order.pk}/")
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertNotIn("pay_123", response.content.decode())
+
+    def test_pay_is_allowed_on_a_pending_order_whose_only_paid_payment_is_refunded(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, refunded_at=timezone.now())
+
+        response = self.client.post(pay_url(self.order.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data, {"checkout_url": "https://checkout.example/cs_new1"})
+
+    def test_a_pending_order_shows_its_unrefunded_paid_payment_over_a_newer_open_session(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_paid")
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_paid")
+
+    def test_a_flagged_unrefunded_payment_still_beats_a_newer_open_session_and_a_refunded_payment(self):
+        make_payment(
+            self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=20, refunded_at=timezone.now(),
+            provider_payment_id="pay_refunded",
+        )
+        make_payment(
+            self.order, "cs_flagged", status=Payment.Status.PAID, age_minutes=10, needs_refund=True,
+            provider_payment_id="pay_flagged",
+        )
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_flagged")
+
+    def test_the_order_shows_a_paid_unrefunded_payment_exactly_when_the_server_holds_one(self):
+        """shop-web offers Pay from the one payment shown, so it must agree with holds_paid_payment in every mix."""
+        kinds = {
+            "paid": {"status": Payment.Status.PAID},
+            "flagged": {"status": Payment.Status.PAID, "needs_refund": True},
+            "refunded": {"status": Payment.Status.PAID, "refunded_at": timezone.now()},
+            "open": {"status": Payment.Status.OPEN},
+            "expired": {"status": Payment.Status.EXPIRED},
+        }
+        for order_status in (Order.Status.PENDING, Order.Status.CANCELLED):
+            for count in (1, 2, 3):
+                for mix in permutations(kinds, count):
+                    with self.subTest(order=order_status, payments=mix):
+                        order = make_order(self.user, [(make_product(), 1)], status=order_status)
+                        for position, kind in enumerate(mix):
+                            make_payment(order, f"cs_{order.pk}_{position}", age_minutes=10 * (count - position), **kinds[kind])
+
+                        shown = self.client.get(f"/api/orders/{order.pk}/").json()["payment"]
+
+                        shows_money_held = shown["status"] == Payment.Status.PAID and shown["refunded_at"] is None
+                        self.assertEqual(shows_money_held, holds_paid_payment(order.pk))
