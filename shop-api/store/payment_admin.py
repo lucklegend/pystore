@@ -169,12 +169,14 @@ class PaymentAdmin(admin.ModelAdmin):
     def get_search_results(
         self, request: HttpRequest, queryset: QuerySet[Payment], search_term: str
     ) -> tuple[QuerySet[Payment], bool]:
-        """Django's search of the PayMongo ids, and the payments of the order a whole term such as 12 or #12 names."""
-        results, may_have_duplicates = super().get_search_results(request, queryset, search_term)
+        """A whole term such as 12 or #12 finds that order's payments only. Any other searches the PayMongo ids.
+
+        The ids are random and full of digits, so searching them for 12 too would list unrelated payments.
+        """
         number = ORDER_NUMBER.fullmatch(search_term.strip())
         if number:
-            results |= queryset.filter(order_id=int(number[1]))
-        return results, may_have_duplicates
+            return queryset.filter(order_id=int(number[1])), False
+        return super().get_search_results(request, queryset, search_term)
 
     @admin.display(description=_("Started"), ordering="created_at")
     def started(self, payment: Payment) -> str:

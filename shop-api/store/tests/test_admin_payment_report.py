@@ -213,6 +213,18 @@ class SearchTests(PaymentListTestCase):
         self.assertEqual(self.search(str(self.wanted.order_id)), {self.wanted.pk})
         self.assertEqual(self.search(f"%23{self.wanted.order_id}"), {self.wanted.pk})
 
+    def test_an_order_number_leaves_out_payments_whose_paymongo_ids_hold_its_digits(self):
+        number = self.wanted.order_id
+        self.paid(f"cs_x{number}y", provider_payment_id=f"pay_x{number}y")
+
+        self.assertEqual(self.search(str(number)), {self.wanted.pk})
+        self.assertEqual(self.search(f"%23{number}"), {self.wanted.pk})
+
+    def test_a_number_no_order_has_finds_nothing(self):
+        self.paid("cs_x987654y", provider_payment_id="pay_x987654y")
+
+        self.assertEqual(self.search("987654"), set())
+
     def test_a_paymongo_reference_or_a_checkout_session_finds_its_payment(self):
         self.assertEqual(self.search("pay_alpha"), {self.wanted.pk})
         self.assertEqual(self.search("cs_beta"), {self.other.pk})
