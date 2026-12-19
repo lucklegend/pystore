@@ -122,6 +122,27 @@ class UnpayingTests(OrderStatusTestCase):
         self.assertEqual(response.status_code, 302)
         self.assert_status(order, Order.Status.PENDING)
 
+    def test_an_order_whose_only_paid_payment_was_refunded_can_go_back_to_pending(self):
+        order = self.order(Order.Status.PAID)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID)
+        mark_refunded([payment.pk])
+
+        response = self.post_pending(order)
+
+        self.assertEqual(response.status_code, 302)
+        self.assert_status(order, Order.Status.PENDING)
+
+    def test_a_second_unrefunded_paid_payment_still_keeps_the_order_from_going_back_to_pending(self):
+        order = self.order(Order.Status.PAID)
+        refunded = make_payment(order, "cs_1", status=Payment.Status.PAID, age_minutes=5)
+        make_payment(order, "cs_2", status=Payment.Status.PAID)
+        mark_refunded([refunded.pk])
+
+        response = self.post_pending(order)
+
+        self.assertEqual(response.context["adminform"].form.errors["status"], [NO_UNPAYING])
+        self.assert_status(order, Order.Status.PAID)
+
     def test_a_payment_landing_after_validation_leaves_the_status_as_it_is(self):
         order = self.order(Order.Status.PAID)
         data = posted_form(self.client.get(CHANGELIST), "changelist-form")

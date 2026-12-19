@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 from datetime import timedelta
+from itertools import permutations
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -13,7 +14,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from store.models import Order, Payment
-from store.payments import ALREADY_PAID, BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY
+from store.payments import ALREADY_PAID, BELOW_MINIMUM, LIVE_IN_TEST_MODE, NOT_PENDING, PAST_PAY_BY, holds_paid_payment
 
 from .factories import make_address, make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
@@ -684,3 +685,44 @@ class OrderPaymentFieldTests(PaymentApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data, {"checkout_url": "https://checkout.example/cs_new1"})
+
+    def test_a_pending_order_shows_its_unrefunded_paid_payment_over_a_newer_open_session(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_paid")
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_paid")
+
+    def test_a_flagged_unrefunded_payment_still_beats_a_newer_open_session_and_a_refunded_payment(self):
+        make_payment(
+            self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=20, refunded_at=timezone.now(),
+            provider_payment_id="pay_refunded",
+        )
+        make_payment(
+            self.order, "cs_flagged", status=Payment.Status.PAID, age_minutes=10, needs_refund=True,
+            provider_payment_id="pay_flagged",
+        )
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_flagged")
+
+    def test_the_order_shows_a_paid_unrefunded_payment_exactly_when_the_server_holds_one(self):
+        """shop-web offers Pay from the one payment shown, so it must agree with holds_paid_payment in every mix."""
+        kinds = {
+            "paid": {"status": Payment.Status.PAID},
+            "flagged": {"status": Payment.Status.PAID, "needs_refund": True},
+            "refunded": {"status": Payment.Status.PAID, "refunded_at": timezone.now()},
+            "open": {"status": Payment.Status.OPEN},
+            "expired": {"status": Payment.Status.EXPIRED},
+        }
+        for order_status in (Order.Status.PENDING, Order.Status.CANCELLED):
+            for count in (1, 2, 3):
+                for mix in permutations(kinds, count):
+                    with self.subTest(order=order_status, payments=mix):
+                        order = make_order(self.user, [(make_product(), 1)], status=order_status)
+                        for position, kind in enumerate(mix):
+                            make_payment(order, f"cs_{order.pk}_{position}", age_minutes=10 * (count - position), **kinds[kind])
+
+                        shown = self.client.get(f"/api/orders/{order.pk}/").json()["payment"]
+
+                        shows_money_held = shown["status"] == Payment.Status.PAID and shown["refunded_at"] is None
+                        self.assertEqual(shows_money_held, holds_paid_payment(order.pk))

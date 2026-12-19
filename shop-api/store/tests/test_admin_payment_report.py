@@ -2,6 +2,7 @@
 read-only apart from the "Mark selected payments as refunded" action."""
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
@@ -275,6 +276,38 @@ class DrillDownTests(PaymentListTestCase):
         self.assertEqual([row[2] for row in totals(fourteenth)], [1])
         self.assertEqual(fifteenth, {night.pk})
         self.assertEqual([row[2] for row in totals(december)], [2])
+
+    def test_the_manila_midnight_itself_starts_the_next_day(self):
+        last_second = self.paid("cs_last", paid_at=datetime(2026, 12, 14, 15, 59, 59, tzinfo=UTC))
+        midnight = self.paid("cs_midnight", paid_at=datetime(2026, 12, 14, 16, 0, 0, tzinfo=UTC))
+
+        self.assertEqual(self.shown("?paid_at__year=2026&paid_at__month=12&paid_at__day=14"), {last_second.pk})
+        self.assertEqual(self.shown("?paid_at__year=2026&paid_at__month=12&paid_at__day=15"), {midnight.pk})
+
+    def test_a_payment_in_the_first_hours_of_a_manila_month_is_in_that_month_not_the_utc_one(self):
+        new_year = self.paid("cs_new_year", paid_at=datetime(2026, 12, 31, 16, 30, tzinfo=UTC))  # 00:30 on 1 Jan
+
+        self.assertEqual(self.shown("?paid_at__year=2027&paid_at__month=1"), {new_year.pk})
+        self.assertEqual(self.shown("?paid_at__year=2026&paid_at__month=12"), set())
+
+    def test_today_is_the_manila_day_not_the_utc_one(self):
+        before_midnight = self.paid("cs_before", paid_at=datetime(2026, 12, 14, 15, 30, tzinfo=UTC))
+        after_midnight = self.paid("cs_after", paid_at=datetime(2026, 12, 14, 16, 10, tzinfo=UTC))
+        # 00:30 on the 15th in Manila, still the 14th in UTC.
+        with patch.object(timezone, "now", return_value=datetime(2026, 12, 14, 16, 30, tzinfo=UTC)):
+            today = self.shown(self.choice("paid at", "Today"))
+
+        self.assertEqual(today, {after_midnight.pk})
+        self.assertNotIn(before_midnight.pk, today)
+
+
+class EmptyListTests(PaymentListTestCase):
+    def test_with_no_payment_at_all_the_page_opens_with_no_rows_and_no_totals(self):
+        response = self.page()
+
+        self.assertEqual(list(response.context["cl"].result_list), [])
+        self.assertEqual(totals(response), [])
+        self.assertContains(response, "No paid payments in this list.")
 
 
 class AccessTests(PaymentListTestCase):
