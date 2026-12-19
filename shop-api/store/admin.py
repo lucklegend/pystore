@@ -18,6 +18,7 @@ from . import payment_admin  # noqa: F401
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
 from .payments import holds_paid_payment
 from .refund_action import is_payments_staff
+from .services import StockShort, move_stock
 
 SHIPPING_FIELDS = [
     "shipping_label",
@@ -174,7 +175,7 @@ def refused_status_orders(request: HttpRequest) -> set[int]:
     return getattr(request, "refused_status_orders", set())
 
 
-# Cancelling a pending order returns its stock. A cancelled order's may be back already, and a shipped one's has left.
+# Pending puts an order back on sale to its shopper and the expiry job, which neither a cancelled nor a shipped one is.
 NEVER_BACK_TO_PENDING = frozenset({Order.Status.CANCELLED, Order.Status.SHIPPED})
 
 
@@ -234,8 +235,8 @@ class OrderAdmin(admin.ModelAdmin):
         A payment can land after the form was validated: on the changelist, every row is validated before the
         transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
         if the order's status moved since the page was rendered, and pending is still refused for an order that is
-        cancelled, shipped or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund, and
-        leaving cancelled with a payment still flagged warns staff.
+        cancelled, shipped or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund,
+        and leaving cancelled with a payment still flagged warns staff. The order's stock moves with its status.
         """
         if not change:
             super().save_model(request, obj, form, change)
@@ -244,6 +245,8 @@ class OrderAdmin(admin.ModelAdmin):
         rendered = form.data.get(form.add_initial_prefix("status"))
         with transaction.atomic():
             current = Order.objects.select_for_update().get(pk=obj.pk)
+            # Saving writes every field, and this one may have changed since the order was loaded.
+            obj.stock_state = current.stock_state
             if "status" not in form.changed_data:
                 obj.status = current.status
             elif rendered is not None and rendered != current.status:
@@ -281,6 +284,8 @@ class OrderAdmin(admin.ModelAdmin):
                         "Refund it from PayMongo's dashboard, then mark it refunded in Payments.",
                         messages.WARNING,
                     )
+            if obj.status != current.status:
+                self.move_stock_with_status(request, obj, current)
             if (
                 current.status == Order.Status.CANCELLED
                 and obj.status != Order.Status.CANCELLED
@@ -293,6 +298,27 @@ class OrderAdmin(admin.ModelAdmin):
                     messages.WARNING,
                 )
             super().save_model(request, obj, form, change)
+
+    def move_stock_with_status(self, request: HttpRequest, order: Order, current: Order) -> None:
+        """Return or take the stock the order's new status calls for, or refuse the status if there isn't enough."""
+        try:
+            move_stock(order, order.status)
+        except StockShort as error:
+            self.refuse_status(
+                request,
+                order,
+                current,
+                f"Order #{order.pk} was left as {current.get_status_display()}, because its stock was returned and "
+                f"there isn't enough now. {' '.join(error.short)}",
+            )
+            return
+        if order.status == Order.Status.CANCELLED and order.stock_state == Order.StockState.SHIPPED:
+            self.message_user(
+                request,
+                f"Order #{order.pk} was shipped, so its stock wasn't returned. "
+                "If the goods are back, add them to the stock in Products.",
+                messages.WARNING,
+            )
 
     def refuse_status(self, request: HttpRequest, order: Order, current: Order, reason: str) -> None:
         """Keep the order's status as it is in the database, and tell staff why.

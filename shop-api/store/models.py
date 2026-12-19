@@ -130,8 +130,18 @@ class Order(models.Model):
         SHIPPED = "shipped", "Shipped"
         CANCELLED = "cancelled", "Cancelled"
 
+    class StockState(models.TextChoices):
+        HELD = "held", "Held"
+        RETURNED = "returned", "Returned"
+        SHIPPED = "shipped", "Shipped"
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="orders")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    # Where the order's stock is. The status can't say: staff can set a shipped or cancelled order back to paid.
+    # Written only by store.services.move_stock.
+    stock_state = models.CharField(
+        max_length=10, choices=StockState.choices, default=StockState.HELD, editable=False
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     # The delivery address is copied at checkout, like OrderItem.unit_price, so editing or deleting
     # the saved address doesn't rewrite past orders. Blank on orders placed before addresses existed.

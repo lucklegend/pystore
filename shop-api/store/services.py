@@ -26,6 +26,14 @@ class OrderHoldsPayment(ValidationError):
         super().__init__({"detail": "This order has been paid and can't be cancelled."})
 
 
+class StockShort(ValidationError):
+    """A cancelled order can't take its stock again: some has been sold since."""
+
+    def __init__(self, short: list[str]) -> None:
+        super().__init__({"items": short})
+        self.short = short
+
+
 def place_order(
     user, lines: Iterable[OrderLine], address_id: int | None, *, minimum_total: Decimal | None = None
 ) -> Order:
@@ -83,8 +91,45 @@ def stock_shortage_message(product: Product) -> str:
     return f"Only {product.stock} of '{product.name}' left in stock."
 
 
+def move_stock(order: Order, status: str) -> None:
+    """Move the order's stock to where `status` needs it, and record that on the order.
+
+    Cancelling returns stock the order still holds, so it is returned once at most, and never after the goods were
+    shipped. Any other status needs the stock, so an order leaving cancelled takes it again, or raises StockShort
+    with nothing changed. Shipped is for good: setting the order back to paid doesn't bring the goods back.
+    The caller holds the order's lock, and saves the order.
+    """
+    if status == Order.Status.CANCELLED:
+        if order.stock_state == Order.StockState.HELD:
+            for product, quantity in locked_products(order):
+                product.stock += quantity
+                product.save(update_fields=["stock", "updated_at"])
+            order.stock_state = Order.StockState.RETURNED
+        return
+    if order.stock_state == Order.StockState.RETURNED:
+        products = locked_products(order)
+        short = [stock_shortage_message(product) for product, quantity in products if product.stock < quantity]
+        if short:
+            raise StockShort(short)
+        for product, quantity in products:
+            product.stock -= quantity
+            product.save(update_fields=["stock", "updated_at"])
+        order.stock_state = Order.StockState.HELD
+    if status == Order.Status.SHIPPED:
+        order.stock_state = Order.StockState.SHIPPED
+
+
+def locked_products(order: Order) -> list[tuple[Product, int]]:
+    """Each product the order has, locked, with how many of it the order has."""
+    quantities = Counter()
+    for item in OrderItem.objects.filter(order=order):
+        quantities[item.product_id] += item.quantity
+    products = Product.objects.select_for_update().filter(pk__in=quantities).order_by("pk")
+    return [(product, quantities[product.pk]) for product in products]
+
+
 def cancel_order(order: Order, gateway: Gateway | None) -> Order:
-    """Cancel a pending order and return its stock.
+    """Cancel a pending order and return the stock it holds.
 
     The order's open checkout sessions are expired first, so nothing can be paid for what is being
     cancelled. If one has been paid already, the order is paid now and the cancel is refused. So is
@@ -109,12 +154,9 @@ def cancel_order(order: Order, gateway: Gateway | None) -> Order:
         if holds_paid_payment(order.pk):
             raise OrderHoldsPayment()
         stragglers = [] if gateway is None else list(reachable_open_sessions(order, gateway))
-        for item in order.items.select_related("product"):
-            product = Product.objects.select_for_update().get(pk=item.product_id)
-            product.stock += item.quantity
-            product.save(update_fields=["stock", "updated_at"])
+        move_stock(order, Order.Status.CANCELLED)
         order.status = Order.Status.CANCELLED
-        order.save(update_fields=["status"])
+        order.save(update_fields=["status", "stock_state"])
     # Closed after commit, never under the lock: on SQLite the lock holds every write in the shop.
     if gateway is not None:
         for payment in stragglers:
