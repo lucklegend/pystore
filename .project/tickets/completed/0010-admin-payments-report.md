@@ -62,7 +62,7 @@ transaction and what would be the reference number for the completed transaction
   "Mark selected payments as refunded" action, behind a confirmation page, sets `Payment.refunded_at`, clears
   `needs_refund` and writes a history entry. It can't be undone in the admin.
 - **A refunded payment no longer counts as paid:** `holds_paid_payment` ignores it, so it doesn't block Pay, cancelling,
-  expiry or setting a paid or shipped order back to pending. This settles the 0012 note above.
+  expiry or setting a paid order back to pending. This settles the 0012 note above.
 - **Shoppers** see "PayMongo reference: pay_…" on the order page, and the refund date once refunded (`serializers.py`,
   shop-web `storefront/views/shop.py`, `_order_payment.html`).
 - **shop-api runs on Manila time** (`TIME_ZONE`), so the report's days match the shop's. The database still stores UTC.
@@ -105,3 +105,16 @@ re-reviewed.
   filter while the confirmation page was open. The confirmed ids are now marked directly, not through the filtered list.
 
 shop-api 793 OK, shop-web 395 OK after the fixes.
+
+### Code-review correction round 2 (2026-12-19)
+
+A second review of PR #13 had two findings. Both were reproduced and fixed. The fixes were not re-reviewed.
+
+- CR-3: a confirmed refund was lost with no message when the list had shrunk and the page number in the confirmation's
+  address no longer existed, because Django redirects before it runs the action. The confirmation now posts to the list
+  without its page number, filters kept.
+- CR-4: a shipped order could go back to pending once its payment was marked refunded, and a cancel then returned stock
+  that had left. The order admin now refuses Shipped → Pending for every order, as it does Cancelled → Pending. Staff
+  can't undo an order marked Shipped by mistake that way.
+
+shop-api 798 OK, shop-web 395 OK after the fixes.

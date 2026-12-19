@@ -44,6 +44,8 @@ Still open:
 
 - **Two steps get around it.** Staff can set a cancelled order to Paid, and then to Pending when no unrefunded payment is
   on it. A later cancel still returns the stock a second time.
+- **The same goes for a shipped order.** Shipped → Pending is refused too (0010's CR-4), but Shipped → Paid → Pending is
+  not. A later cancel then returns stock that has already left.
 - **Cancelled → Paid or Shipped doesn't take the stock back,** so the stock is overstated by that order once it ships.
 - Nothing records whether an order's stock has been returned. A cancel by staff in the admin doesn't return it, and a
   cancel by the shopper or the expiry job does. A full fix probably needs that recorded on the order.
