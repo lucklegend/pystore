@@ -104,6 +104,32 @@ class SecureCookiesTests(SimpleTestCase):
         self.assertFalse(values["session_secure"])
 
 
+class StaticStorageTests(SimpleTestCase):
+    STORAGES = "import json, config.settings as s; print(json.dumps(s.STORAGES))"
+    MANIFEST = "django.contrib.staticfiles.storage.ManifestStaticFilesStorage"
+    PLAIN = "django.contrib.staticfiles.storage.StaticFilesStorage"
+    FILE_SYSTEM = "django.core.files.storage.FileSystemStorage"
+
+    def storages(self, **env: str) -> dict:
+        result = run_python(self.STORAGES, **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_debug_on_serves_static_files_under_their_own_names(self):
+        self.assertEqual(self.storages(DJANGO_DEBUG="1")["staticfiles"]["BACKEND"], self.PLAIN)
+
+    def test_debug_is_on_by_default(self):
+        self.assertEqual(self.storages()["staticfiles"]["BACKEND"], self.PLAIN)
+
+    def test_debug_off_hashes_static_file_names(self):
+        self.assertEqual(self.storages(DJANGO_DEBUG="0", **CONFIGURED)["staticfiles"]["BACKEND"], self.MANIFEST)
+
+    def test_uploads_go_to_the_file_system_whatever_debug_is(self):
+        for env in ({"DJANGO_DEBUG": "1"}, {"DJANGO_DEBUG": "0", **CONFIGURED}):
+            with self.subTest(env["DJANGO_DEBUG"]):
+                self.assertEqual(self.storages(**env)["default"]["BACKEND"], self.FILE_SYSTEM)
+
+
 class NumProxiesTests(SimpleTestCase):
     def test_defaults_to_no_trusted_proxy_so_forwarded_for_is_ignored(self):
         self.assertEqual(loaded()["proxies"], 0)

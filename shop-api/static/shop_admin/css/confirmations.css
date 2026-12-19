@@ -1,0 +1,38 @@
+/* Delete, delete selected and mark as refunded, each one card, and an object's history. */
+
+/* Django puts the title and everything else straight into #content, so that is the card. */
+:is(.delete-confirmation, .mark-refunded-confirmation) #content {
+  box-sizing: border-box;
+  max-width: 760px;
+  margin: 8px var(--shop-gutter) 40px;
+  padding: var(--shop-gutter);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--shop-surface-card);
+  overflow-wrap: anywhere;
+}
+:is(.delete-confirmation, .mark-refunded-confirmation) #content form > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 24px;
+}
+/* Only a delete is red. Marking as refunded keeps the green button. */
+.delete-confirmation form input[type=submit] {
+  --_bg: var(--md-sys-color-error);
+  --_fg: var(--md-sys-color-on-error);
+}
+
+/* History */
+#change-history {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--shop-surface-card);
+  overflow-x: auto;
+}
+
+@media (forced-colors: active) {
+  .delete-confirmation form input[type=submit] {
+    --_bg: ButtonFace;
+    --_fg: ButtonText;
+  }
+}

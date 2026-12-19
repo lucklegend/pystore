@@ -1,0 +1,75 @@
+/* Roboto and the type scale on plain text. Components set their own type in their own files.
+   Selectors repeat Django's, so they tie with base.css and win by loading later. */
+
+/* unicode-range is copied from wght.css of @fontsource-variable/roboto 5.3.1. Other scripts use the system's font. */
+@font-face {
+  font-family: "Roboto";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/roboto-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Roboto";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/roboto-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+body {
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+
+/* Headings */
+h1 {
+  margin: 0 0 1rem;
+  font: var(--md-sys-typescale-headline-medium-emphasized);
+  letter-spacing: var(--md-sys-typescale-headline-medium-emphasized-tracking);
+  overflow-wrap: anywhere;
+}
+h2 {
+  font: var(--md-sys-typescale-title-medium);
+  letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+}
+/* The page's subtitle: the name of the object being changed */
+#content > h1 + h2 {
+  margin: -0.75rem 0 1rem;
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+h3, h4 {
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+@media (max-width: 767px) {
+  h1 {
+    font: var(--md-sys-typescale-headline-small-emphasized);
+    letter-spacing: var(--md-sys-typescale-headline-small-emphasized-tracking);
+  }
+}
+
+/* Body text */
+p { line-height: calc(20 / 14); }  /* body-medium's, as a ratio: paragraphs come in other sizes too */
+li, dt, dd { font-size: 0.875rem; }
+.help, p.help, form p.help, div.help, form div.help, div.help li, .small, .mini {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+blockquote {
+  border-color: var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.875rem;
+}
+code strong { color: var(--md-sys-color-error); }
+
+/* Links */
+a:link, a:visited { transition: none; }
+a:focus, a:hover { text-decoration: underline; }

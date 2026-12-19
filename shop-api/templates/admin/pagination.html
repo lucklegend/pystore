@@ -12,7 +12,7 @@ from config/admin_per_page.py. Re-check against Django's copy when upgrading.
 {% endif %}
 {{ cl.result_count }} {% if cl.result_count == 1 %}{{ cl.opts.verbose_name }}{% else %}{{ cl.opts.verbose_name_plural }}{% endif %}
 {% if cl.per_page_options %}
-<label class="per-page" style="margin-inline-start: 1.5em">
+<label class="per-page">
   {% translate "Show" %}
   {# No name attribute: the select only navigates and is never submitted with the changelist form. #}
   <select onchange="window.location.href = this.value">

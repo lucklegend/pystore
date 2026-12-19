@@ -1,0 +1,242 @@
+/* Django's icons redrawn from ../icons/. A pseudo-element or <img> is filled with a colour and masked to the icon's
+   shape, so it follows the text in both themes. Never mask a link itself: its focus ring would be masked too. */
+
+/* Every icon, named once. Other files use `mask: var(--icon-add) center / contain no-repeat`. */
+:root {
+  --icon-menu: url("../icons/menu.svg");
+  --icon-menu-open: url("../icons/menu_open.svg");
+  --icon-storefront: url("../icons/storefront.svg");
+  --icon-account: url("../icons/account_circle.svg");
+  --icon-open: url("../icons/open_in_new.svg");
+  --icon-key: url("../icons/key.svg");
+  --icon-logout: url("../icons/logout.svg");
+  --icon-add: url("../icons/add.svg");
+  --icon-edit: url("../icons/edit.svg");
+  --icon-delete: url("../icons/delete.svg");
+  --icon-view: url("../icons/visibility.svg");
+  --icon-hide: url("../icons/visibility_off.svg");
+  --icon-history: url("../icons/history.svg");
+  --icon-search: url("../icons/search.svg");
+  --icon-yes: url("../icons/check_circle-fill.svg");
+  --icon-no: url("../icons/cancel.svg");
+  --icon-unknown: url("../icons/help.svg");
+  --icon-info: url("../icons/info-fill.svg");
+  --icon-warning: url("../icons/warning-fill.svg");
+  --icon-error: url("../icons/error-fill.svg");
+  --icon-check: url("../icons/check.svg");
+  --icon-close: url("../icons/close.svg");
+  --icon-up: url("../icons/arrow_upward.svg");
+  --icon-down: url("../icons/arrow_downward.svg");
+  --icon-expand: url("../icons/keyboard_arrow_down.svg");
+  --icon-chevron-left: url("../icons/chevron_left.svg");
+  --icon-chevron-right: url("../icons/chevron_right.svg");
+  --icon-calendar: url("../icons/calendar_month.svg");
+  --icon-clock: url("../icons/schedule.svg");
+  --icon-order: url("../icons/shopping_bag.svg");
+  --icon-payment: url("../icons/payments.svg");
+  --icon-product: url("../icons/inventory_2.svg");
+  --icon-category: url("../icons/category.svg");
+  --icon-address: url("../icons/location_on.svg");
+  --icon-user: url("../icons/person.svg");
+  --icon-group: url("../icons/group.svg");
+  --icon-document: url("../icons/description.svg");
+  --icon-image: url("../icons/image.svg");
+  --icon-tag: url("../icons/sell.svg");
+  --icon-folder: url("../icons/folder.svg");
+}
+
+/* The box every icon pseudo-element shares. It takes the text's colour, and its picture from --_icon. */
+:is(.addlink, .changelink, .inlinechangelink, .viewlink, .inlineviewlink, .hidelink, .deletelink)::before,
+:is(.historylink, .viewsitelink, .inline-deletelink)::before,
+ul.messagelist li::before, .errornote::before, .errorlist li::before,
+table thead th.sorted .sortoptions a::before,
+tr[class*="model-"] th a::before,
+#user-tools strong::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  mask: var(--_icon) center / contain no-repeat;
+}
+
+/* Link classes. Django's picture and the padding that made room for it go. */
+.addlink, .changelink, .inlinechangelink, .viewlink, .inlineviewlink, .hidelink, .deletelink {
+  padding-inline: 0;
+  background-image: none;
+}
+.object-tools a.addlink, .object-tools a.viewsitelink { background-image: none; }
+:is(.addlink, .changelink, .inlinechangelink, .viewlink, .inlineviewlink, .hidelink, .deletelink)::before,
+:is(.historylink, .viewsitelink)::before {
+  margin-inline-end: 6px;
+  vertical-align: -4px;
+}
+/* These are drawn as buttons: flex boxes with a gap, or only an icon. A button's icon is 20px. */
+:is(.object-tools, .submit-row, .dashboard td, #nav-sidebar td) a::before {
+  width: 20px;
+  height: 20px;
+  margin-inline-end: 0;
+}
+
+.addlink { --_icon: var(--icon-add); }
+.changelink, .inlinechangelink { --_icon: var(--icon-edit); }
+.viewlink, .inlineviewlink { --_icon: var(--icon-view); }
+.hidelink { --_icon: var(--icon-hide); }
+.deletelink { --_icon: var(--icon-delete); }
+.historylink { --_icon: var(--icon-history); }
+.viewsitelink { --_icon: var(--icon-open); }
+
+/* Recent actions */
+li.addlink::before { background-color: var(--md-sys-color-primary); }
+li.changelink::before { background-color: var(--md-sys-color-on-surface-variant); }
+li.deletelink::before { background-color: var(--md-sys-color-error); }
+
+/* Removes an inline row that isn't saved yet: an icon button whose word stays for screen readers */
+a.inline-deletelink {
+  --_icon: var(--icon-close);
+  float: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--shop-button-height);
+  height: var(--shop-button-height);
+  margin: 0;
+  border-radius: var(--shop-button-corner);
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0;
+  text-decoration: none;
+  text-indent: 0;
+  transition:
+    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+}
+a.inline-deletelink::before { width: 24px; height: 24px; }
+a.inline-deletelink:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+a.inline-deletelink:active {
+  border-radius: var(--md-sys-shape-corner-small);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+/* Messages and errors. surfaces.css positions the boxes and leaves the room at their start. */
+ul.messagelist li::before, .errornote::before {
+  position: absolute;
+  inset-inline-start: 16px;
+  top: 12px;
+  width: 24px;
+  height: 24px;
+}
+ul.messagelist li { --_icon: var(--icon-info); }
+ul.messagelist li.success { --_icon: var(--icon-yes); }
+ul.messagelist li.warning { --_icon: var(--icon-warning); }
+ul.messagelist li.error, .errornote, .errorlist li { --_icon: var(--icon-error); }
+.errorlist li::before {
+  width: 14px;
+  height: 14px;
+  margin-inline-end: 4px;
+  vertical-align: -3px;
+}
+
+/* <img> icons keep their element and alt text. The picture is pushed out of its box, and the box is masked.
+   The address is matched up to the dot, so a hashed file name matches as well. */
+img:is(
+  [src*="admin/img/icon-yes."], [src*="admin/img/icon-no."], [src*="admin/img/icon-unknown."],
+  [src*="admin/img/icon-addlink."], [src*="admin/img/icon-changelink."], [src*="admin/img/icon-deletelink."],
+  [src*="admin/img/icon-viewlink."], [src*="admin/img/search."]
+) {
+  width: 20px;
+  height: 20px;
+  object-position: -999px 0;
+  background: var(--_color, var(--md-sys-color-on-surface-variant));
+  mask: var(--_icon) center / contain no-repeat;
+}
+img[src*="admin/img/icon-yes."] { --_icon: var(--icon-yes); --_color: var(--md-sys-color-primary); }
+img[src*="admin/img/icon-no."] { --_icon: var(--icon-no); --_color: var(--md-sys-color-error); }
+img[src*="admin/img/icon-unknown."] { --_icon: var(--icon-unknown); }
+img[src*="admin/img/icon-addlink."] { --_icon: var(--icon-add); }
+img[src*="admin/img/icon-changelink."] { --_icon: var(--icon-edit); }
+img[src*="admin/img/icon-deletelink."] { --_icon: var(--icon-delete); }
+img[src*="admin/img/icon-viewlink."] { --_icon: var(--icon-view); }
+img[src*="admin/img/search."] { --_icon: var(--icon-search); }
+
+/* Sort arrows */
+table thead th.sorted .sortoptions a {
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: none;
+  color: var(--md-sys-color-on-surface);
+  text-decoration: none;
+  vertical-align: middle;
+}
+table thead th.sorted .sortoptions a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+table thead th.sorted .sortoptions a:active { background: color-mix(in srgb, currentColor 12%, transparent); }
+table thead th.sorted .sortoptions a.ascending { --_icon: var(--icon-up); }
+table thead th.sorted .sortoptions a.descending { --_icon: var(--icon-down); }
+table thead th.sorted .sortoptions a.sortremove { --_icon: var(--icon-close); }
+table thead th.sorted .sortoptions a.sortremove::after { content: none; }
+/* "Remove from sorting" shows on hover, and on focus too. Django hides it with `visibility`, which no Tab can reach.
+   While unseen it takes no taps, so a tap there shows it rather than removes the sort. */
+table thead th.sorted a.sortremove { visibility: visible; }
+table thead th.sorted:not(:hover, :focus-within) a.sortremove { opacity: 0; pointer-events: none; }
+
+/* A leading icon for each model. The drawer's is ::before. On the dashboard ::before is a tile and ::after the icon on it.
+   shell.css and dashboard.css set their size and place. */
+tr[class*="model-"] { --_icon: var(--icon-folder); }
+tr.model-order { --_icon: var(--icon-order); }
+tr.model-payment { --_icon: var(--icon-payment); }
+tr.model-product { --_icon: var(--icon-product); }
+tr.model-category { --_icon: var(--icon-category); }
+tr.model-deliveryaddress { --_icon: var(--icon-address); }
+tr.model-user { --_icon: var(--icon-user); }
+tr.model-group { --_icon: var(--icon-group); }
+tr.model-tokenproxy { --_icon: var(--icon-key); }
+tr.model-document { --_icon: var(--icon-document); }
+tr.model-image { --_icon: var(--icon-image); }
+tr.model-tag { --_icon: var(--icon-tag); }
+.dashboard tr[class*="model-"] th a::before {
+  background: var(--md-sys-color-secondary-container);
+  mask: none;
+}
+.dashboard tr[class*="model-"] th a::after {
+  content: "";
+  background: var(--md-sys-color-on-secondary-container);
+  mask: var(--_icon) center / contain no-repeat;
+}
+
+/* User links: the account icon, and on phones an icon in place of each link's words */
+#user-tools strong { --_icon: var(--icon-account); }
+#user-tools strong::before {
+  width: 24px;
+  height: 24px;
+  background-color: var(--md-sys-color-on-surface-variant);
+}
+@media (max-width: 767px) {
+  #user-tools a { --_icon: var(--icon-open); }
+  #user-tools a[href*="password_change"] { --_icon: var(--icon-key); }
+  #logout-form button { --_icon: var(--icon-logout); }
+  #user-tools a::before, #logout-form button::before {
+    content: "";
+    display: inline-block;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    background: currentColor;
+    mask: var(--_icon) center / contain no-repeat;
+  }
+}
+
+/* These two pictures point forwards, so they turn round in a right-to-left language. */
+[dir="rtl"] :is(.viewsitelink, #user-tools a:not([href*="password_change"]), #logout-form button)::before {
+  transform: scaleX(-1);
+}
+
+/* Windows high contrast repaints backgrounds, and these icons are backgrounds. Their colours are system ones already. */
+@media (forced-colors: active) {
+  :is(a, button, li, p, strong)::before, tr[class*="model-"] th a::after, img { forced-color-adjust: none; }
+}

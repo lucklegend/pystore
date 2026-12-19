@@ -1,0 +1,232 @@
+/* Focus ring, text fields, dropdowns, checkboxes, radios, labels, buttons and object tools. */
+
+/* One focus ring everywhere, except on text fields: they thicken their own border instead. */
+:focus-visible {
+  outline: var(--shop-focus-ring);
+  outline-offset: 2px;
+}
+/* These fill a box that clips, so their ring goes inside. */
+summary:focus-visible, table thead th .text a:focus-visible { outline-offset: -3px; }
+
+/* Text fields and dropdowns */
+input:is(:not([type]), [type=text], [type=password], [type=email], [type=url], [type=number], [type=tel]),
+textarea, select {
+  box-sizing: border-box;
+  height: var(--shop-field-height);
+  max-width: 100%;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: none;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-large);
+  letter-spacing: var(--md-sys-typescale-body-large-tracking);
+
+  /* responsive.css pads fields in a form row at 1024px and below, and this has to outrank it. */
+  .form-row & { padding: 0 16px; }
+
+  &::placeholder {
+    color: var(--md-sys-color-on-surface-variant);
+    opacity: 1;
+  }
+  &:hover { border-color: var(--md-sys-color-on-surface); }
+  &:focus {
+    border-color: var(--md-sys-color-primary);
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: -2px;
+  }
+  .errors &, td ul.errorlist + &, td ul.errorlist + .related-widget-wrapper & {
+    border-color: var(--md-sys-color-error);
+    outline-color: var(--md-sys-color-error);
+  }
+  &:disabled {
+    border-color: var(--md-sys-color-outline);
+    opacity: 0.6;
+  }
+}
+textarea, .form-row textarea {
+  height: auto;
+  min-height: 120px;
+  max-height: none;
+  padding: 12px 16px;
+}
+select:not([multiple]) {
+  appearance: none;
+  background: var(--shop-select-arrow);
+}
+select:not([multiple]), .form-row select:not([multiple]) {
+  height: var(--shop-field-height);
+  padding-inline-end: 40px;
+}
+select[multiple], .form-row select[multiple] {
+  height: auto;
+  padding: 8px;
+}
+select:not([multiple]) option {
+  background: var(--shop-surface-popover);
+  color: var(--md-sys-color-on-surface);
+}
+
+/* Checkboxes and radios */
+input:is([type=checkbox], [type=radio]) {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--md-sys-color-on-surface-variant);
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  appearance: none;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects);
+
+  &:checked { border-color: var(--md-sys-color-primary); }
+  &:checked::before { content: ""; }
+  &:hover { box-shadow: 0 0 0 8px color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
+  &:active { box-shadow: 0 0 0 8px color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent); }
+  &:disabled {
+    box-shadow: none;
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+input[type=checkbox]:checked { background: var(--md-sys-color-primary); }
+/* The tick is drawn at the size of the whole box, 125% of the space inside its border. */
+input[type=checkbox]:checked::before {
+  width: 100%;
+  height: 100%;
+  background: var(--md-sys-color-on-primary);
+  mask: var(--icon-check) center / 125% no-repeat;
+}
+input[type=radio] { border-radius: 50%; }
+input[type=radio]:checked::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+}
+
+/* Labels */
+label {
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+.required label, label.required { font-weight: 500; }
+
+/* Buttons. Filled, unless a rule changes these three values. The long selectors tie with Django's. */
+.button, form .button, a.button, input[type=submit], input[type=button], input[type=submit].default,
+.submit-row a.closelink, .submit-row a.deletelink, .object-tools a:is(:link, :visited),
+.delete-confirmation form input[type=submit], .delete-confirmation form .cancel-link {
+  --_bg: var(--md-sys-color-primary);
+  --_fg: var(--md-sys-color-on-primary);
+  --_bd: transparent;  /* High contrast shows it, so every button keeps an edge there. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  float: none;
+  box-sizing: border-box;
+  height: var(--shop-button-height);
+  margin: 0;
+  padding: 0 20px;
+  border: 1px solid var(--_bd);
+  border-radius: var(--shop-button-corner);
+  background: var(--_bg);
+  color: var(--_fg);
+  cursor: pointer;
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  text-decoration: none;
+  text-transform: none;
+  vertical-align: middle;
+  white-space: nowrap;
+  transition:
+    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+
+  @media (forced-colors: active) {
+    --_bg: ButtonFace;
+    --_fg: ButtonText;
+    --_bd: ButtonText;
+  }
+
+  &:focus { background: var(--_bg); }
+  &:hover { background: color-mix(in srgb, var(--_fg) 8%, var(--_bg)); }
+  &:active {
+    border-radius: var(--md-sys-shape-corner-small);
+    background: color-mix(in srgb, var(--_fg) 12%, var(--_bg));
+  }
+  &:disabled {
+    border-color: transparent;
+    border-radius: var(--shop-button-corner);
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 60%, transparent);
+    cursor: default;
+    opacity: 1;
+  }
+}
+/* Tonal */
+.submit-row input:not(.default) {
+  --_bg: var(--md-sys-color-secondary-container);
+  --_fg: var(--md-sys-color-on-secondary-container);
+}
+/* Outlined */
+.submit-row a.closelink, a.button.cancel-link, .object-tools a:not(.addlink) {
+  --_bg: transparent;
+  --_fg: var(--md-sys-color-primary);
+  --_bd: var(--md-sys-color-outline);
+}
+/* Red text */
+.submit-row a.deletelink {
+  --_bg: transparent;
+  --_fg: var(--md-sys-color-error);
+}
+
+/* Object tools: beside the page title, or under it on phones */
+.object-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  float: none;
+  margin: 0 0 16px;
+  overflow: visible;
+}
+/* The list is empty when there is nothing the user may add. */
+.object-tools:not(:has(li)) { display: none; }
+.object-tools li, .object-tools li + li {
+  height: auto;
+  margin: 0;
+  padding: 0;
+}
+
+@media (min-width: 768px) {
+  .submit-row a.deletelink { margin-inline-start: auto; }
+  #content-main > .object-tools {
+    position: absolute;
+    inset-block-start: 6px;
+    inset-inline-end: var(--shop-gutter);
+    margin: 0;
+  }
+  /* The title keeps clear of them: one Add button, or History and View on site together. */
+  #content:has(.object-tools li) > :is(h1, h2) { padding-inline-end: 224px; }
+  #content:has(.object-tools li + li) > :is(h1, h2) { padding-inline-end: 288px; }
+}
+
+@media (max-width: 767px) {
+  input:is([type=checkbox], [type=radio]) {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* Windows high contrast drops gradients, the dropdown's arrow among them, so these are the browser's own there. */
+@media (forced-colors: active) {
+  input:is([type=checkbox], [type=radio]), select:not([multiple]) { appearance: auto; }
+  input:is([type=checkbox], [type=radio]):checked::before { content: none; }
+}

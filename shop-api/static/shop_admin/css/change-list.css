@@ -1,0 +1,437 @@
+/* Every list page: the list card (search, dates, actions, table, pages) and the filter card.
+   Django gives many of these rules an id, so the shared button and field styles are set again here where it wins. */
+
+#changelist {
+  gap: 16px;
+  background: none;
+}
+.change-list .filtered { min-height: 0; }
+#changelist .changelist-form-container, #changelist-filter {
+  box-sizing: border-box;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--shop-surface-card);
+}
+#changelist .changelist-form-container { padding-block-start: 8px; }  /* a list with no search box starts with its actions */
+
+/* Search and Go: tonal buttons */
+#toolbar form input[type=submit], #changelist .actions .button {
+  --_bg: var(--md-sys-color-secondary-container);
+  --_fg: var(--md-sys-color-on-secondary-container);
+  flex: none;
+  min-width: 64px;
+  height: var(--shop-button-height);
+  margin: 0;
+  padding: 0 20px;
+  border: 1px solid var(--_bd);
+  border-radius: var(--shop-button-corner);
+  background: var(--_bg);
+  box-shadow: none;
+  color: var(--_fg);
+  font: var(--md-sys-typescale-label-large);
+
+  @media (forced-colors: active) {
+    --_bg: ButtonFace;
+    --_fg: ButtonText;
+  }
+
+  &:is(:hover, :focus) { border-color: var(--_bd); }
+  &:hover { background: color-mix(in srgb, var(--_fg) 8%, var(--_bg)); }
+  &:active {
+    border-radius: var(--md-sys-shape-corner-small);
+    background: color-mix(in srgb, var(--_fg) 12%, var(--_bg));
+  }
+}
+
+/* Search */
+#toolbar {
+  margin: 0;
+  padding: 8px 16px;
+  border: 0;
+  background: none;
+}
+#changelist-search > div {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: none;
+}
+/* The icon lies over the start of the field. It is the field's label. */
+#changelist-search > div > label {
+  position: absolute;
+  inset-block-start: calc((var(--shop-field-height) - 20px) / 2);
+  inset-inline-start: 16px;
+  line-height: 0;
+}
+#changelist-search img {
+  margin: 0;
+  vertical-align: top;
+}
+#toolbar form #searchbar {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 0;
+  max-width: 560px;
+  height: var(--shop-field-height);
+  margin: 0;
+  padding-inline: 48px 16px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: calc(var(--shop-field-height) / 2);
+  font: var(--md-sys-typescale-body-large);
+
+  &:hover { border-color: var(--md-sys-color-on-surface); }
+  &:focus { border-color: var(--md-sys-color-primary); }
+}
+#changelist-search .quiet {
+  flex: none;
+  width: auto;
+  margin: 0 8px;
+}
+#changelist-search br { display: none; }
+#changelist-search .help { padding: 4px 16px 0; }
+
+/* Chips: dates, and the choices of each filter */
+#changelist .toplinks {
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border: 0;
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+#changelist .toplinks a, #changelist-filter li a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  outline-offset: 1px;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+
+  &:is(:hover, :focus) { color: var(--md-sys-color-on-surface); }
+  &:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
+  &:active { background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent); }
+}
+#changelist .toplinks a.date-back {
+  border-color: transparent;
+  color: var(--md-sys-color-primary);
+}
+
+/* Filters */
+#changelist-filter {
+  flex: 0 0 264px;
+  margin: 0;
+  padding: 4px 0;
+}
+#changelist-filter h2 {
+  margin: 0;
+  padding: 12px 20px 8px;
+  font: var(--md-sys-typescale-title-medium);
+  letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+  text-transform: none;
+}
+#changelist-filter #changelist-filter-extra-actions {
+  margin: 0;
+  padding: 0 20px 8px;
+  border: 0;
+}
+#changelist-filter h3 {
+  margin: 0;
+  padding: 0;
+  font: var(--md-sys-typescale-title-small);
+}
+#changelist-filter h3 a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--md-sys-color-primary);
+}
+#changelist-filter details { border-top: 1px solid var(--md-sys-color-outline-variant); }
+#changelist-filter details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 20px;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+#changelist-filter details summary:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
+#changelist-filter details > summary::before, #changelist-filter details[open] > summary::before { content: none; }
+#changelist-filter details > summary::after {
+  content: "";
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: var(--md-sys-color-on-surface-variant);
+  mask: var(--icon-expand) center / contain no-repeat;
+}
+#changelist-filter details[open] > summary::after { rotate: 180deg; }
+#changelist-filter ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 260px;
+  margin: 0;
+  padding: 4px 20px 16px;
+  border: 0;
+  overflow-y: auto;
+  scroll-padding-block: 8px;  /* keeps the focus ring of a chip at the edge in view */
+  scrollbar-width: thin;
+}
+#changelist-filter li, #changelist-filter li.selected {
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#changelist-filter li.selected a {
+  --_bg: var(--md-sys-color-secondary-container);
+  --_fg: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+
+  &, &:is(:hover, :focus) {
+    background: var(--_bg);
+    color: var(--_fg);
+  }
+  &:hover { background: color-mix(in srgb, var(--_fg) 8%, var(--_bg)); }
+  &:active { background: color-mix(in srgb, var(--_fg) 12%, var(--_bg)); }
+  &::before {
+    content: "";
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-inline-start: -4px;
+    background: currentColor;
+    mask: var(--icon-check) center / contain no-repeat;
+  }
+}
+
+/* Actions. `[dir]` is always there: it outranks Django's own right-to-left margins. */
+#changelist .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  background: none;
+}
+[dir] #changelist .actions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  font: var(--md-sys-typescale-body-medium);
+}
+[dir] #changelist .actions select {
+  min-width: 0;
+  height: var(--shop-button-height);
+  margin: 0;
+  padding: 0;
+  padding-inline: 12px 40px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--shop-select-arrow);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+
+  &:hover { border-color: var(--md-sys-color-on-surface); }
+  &:focus { border-color: var(--md-sys-color-primary); }
+}
+#changelist .actions span:is(.all, .action-counter, .clear, .question) {
+  margin: 0 4px;
+  font: var(--md-sys-typescale-body-medium);
+}
+
+/* Results. The table scrolls inside the card, so the page never does. */
+#changelist-form .results {
+  scroll-padding-inline: 8px;
+  scrollbar-width: thin;
+}
+#result_list tbody th { padding: 12px; }
+#changelist table thead th.action-checkbox-column, #changelist table tbody td.action-checkbox {
+  width: 0;  /* no wider than the checkbox */
+  padding-inline: 16px 0;
+  text-align: start;
+}
+#changelist table thead th.action-checkbox-column .text span {
+  padding: 0;
+  line-height: 0;
+}
+#changelist table input[type=checkbox] { vertical-align: middle; }
+
+/* The sort buttons float at the end of a sorted heading. Its text keeps clear of them, also while "remove" is unseen. */
+table thead th.sorted .sortoptions {
+  display: flex;
+  align-items: center;
+  float: inline-end;
+  height: 44px;
+  padding: 0;
+  padding-inline-end: 8px;
+}
+table thead th.sorted .sortpriority {
+  min-width: 12px;
+  margin: 0;
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+thead th.sorted .text { padding-inline: 0 56px; }
+thead th.sorted:has(.sortpriority) .text { padding-inline-end: 72px; }
+
+#result_list tbody tr:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 4%, transparent); }
+#result_list tbody tr:is(.selected, :has(.action-select:checked)) {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* Columns: Payments and Orders */
+#result_list :is(.field-started, .field-order_link, .field-refund) { white-space: nowrap; }
+#result_list .field-ordered_items { min-width: 180px; }
+#result_list :is(
+  .column-amount_with_currency, .field-amount_with_currency, .column-order_total, .field-order_total
+) {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Fields in a row */
+#result_list td :is(input:not([type=checkbox]), select) {
+  height: var(--shop-button-height);
+  padding-inline-start: 12px;
+  font: var(--md-sys-typescale-body-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+#result_list td input:not([type=checkbox]) { padding-inline-end: 12px; }
+#result_list td input[type=number] { width: 7em; }
+
+/* Pages. Object history prints the same row under its table. */
+.paginator, #changelist .paginator, #changelist .results + .paginator, #change-history .paginator {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-medium);
+  overflow: visible;  /* Django's clipping would cut the focus rings */
+}
+.paginator :is(a:link, a:visited, .this-page) {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: 18px;
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  text-decoration: none;
+}
+.paginator a:is(:link, :visited):is(:hover, :focus) { color: var(--md-sys-color-on-surface); }
+.paginator a:is(:link, :visited):hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
+.paginator a:is(:link, :visited):active {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+}
+.paginator span.this-page.this-page {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+.paginator a.showall:is(:link, :visited) { color: var(--md-sys-color-primary); }
+.paginator .per-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.paginator .per-page select {
+  height: 36px;
+  padding-inline: 12px 36px;
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+
+/* The filters narrow, then go under the list in two columns, then in one. */
+@media (max-width: 1279px) {
+  #changelist-filter { flex-basis: 224px; }
+}
+@media (max-width: 1023px) {
+  #changelist {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  #changelist-filter {
+    flex: none;
+    width: auto;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  #changelist-filter {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  #changelist-filter > :is(h2, #changelist-filter-extra-actions) { grid-column: 1 / -1; }
+}
+
+@media (max-width: 767px) {
+  #toolbar form #searchbar { flex-basis: 0; }
+  #changelist-search .quiet { flex: 1 1 100%; }
+  #changelist .toplinks a, #changelist-filter :is(li, h3) a { min-height: 40px; }
+  [dir] #changelist .actions label { flex: 1 1 0; }
+  [dir] #changelist .actions select {
+    flex: 1 1 0;
+    width: 0;
+  }
+  /* 16px text in every field: an iPhone zooms in on anything smaller. */
+  [dir] #changelist .actions select, #result_list td :is(input:not([type=checkbox]), select), .paginator .per-page select {
+    font: var(--md-sys-typescale-body-large);
+    letter-spacing: var(--md-sys-typescale-body-large-tracking);
+  }
+  .paginator :is(a:link, a:visited, .this-page) {
+    min-width: 44px;
+    height: 44px;
+    border-radius: 22px;
+  }
+  .paginator .per-page {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .paginator .per-page select { height: var(--shop-button-height); }
+}
+
+/* Windows high contrast drops fills. A selected row gets an outline, and the current page a system pair. */
+@media (forced-colors: active) {
+  #changelist-filter details > summary::after { forced-color-adjust: none; }
+  #result_list tbody tr:is(.selected, :has(.action-select:checked)) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .paginator span.this-page.this-page {
+    background: SelectedItem;
+    color: SelectedItemText;
+    forced-color-adjust: none;
+  }
+}

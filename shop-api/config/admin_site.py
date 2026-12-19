@@ -29,6 +29,10 @@ def prompt_select_action(model_admin: admin.ModelAdmin) -> None:
 
 
 class ShopAdminSite(admin.AdminSite):
+    site_header = "Offsure Shop admin"
+    site_title = "Offsure Shop admin"
+    index_title = "Shop admin"
+
     def get_app_list(self, request, app_label=None):
         # sorted() is stable, so unlisted apps stay alphabetical.
         return sorted(super().get_app_list(request, app_label), key=app_rank)

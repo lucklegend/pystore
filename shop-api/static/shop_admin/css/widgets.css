@@ -1,0 +1,507 @@
+/* Django's form widgets: related-object buttons, dates and times with their popovers, the two-list selector, files.
+   Pictures come from icons.css. They are drawn on a pseudo-element or a span, never on what takes focus. */
+
+/* Text buttons: "Today", "Now", a popover's links, "Choose all". The "|" between two links is bare text: a size of 0
+   hides it. */
+.datetime .datetimeshortcuts, .calendar-shortcuts { font-size: 0; }
+.datetimeshortcuts a, .calendar-shortcuts a, .calendar-cancel a, .selector :is(.selector-chooseall, .selector-clearall) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--shop-button-height);
+  margin: 0;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--shop-button-corner);
+  background: none;
+  color: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  text-align: center;
+}
+
+/* Icon buttons: the related-object buttons, the calendar and clock buttons, the calendar's months, the selector's arrows */
+a.related-widget-wrapper-link, .datetimeshortcuts a:has(> .date-icon, > .clock-icon),
+.calendarbox :is(.calendarnav-previous, .calendarnav-next), .selector :is(.selector-add, .selector-remove) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--shop-button-height);
+  height: var(--shop-button-height);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--shop-button-corner);
+  background: none;
+}
+
+.datetimeshortcuts a, .calendar-shortcuts a, .calendar-cancel a, a.related-widget-wrapper-link,
+.calendarbox :is(.calendarnav-previous, .calendarnav-next), .selector button {
+  text-decoration: none;
+  transition:
+    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+
+  &:is(:any-link, :enabled):hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  &:is(:any-link, :enabled):active {
+    border-radius: var(--md-sys-shape-corner-small);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+}
+
+/* A field and the buttons for the object it names */
+.related-widget-wrapper {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0 4px;
+  float: none;
+  min-width: 0;
+  margin: 0;
+}
+.related-widget-wrapper > select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.related-widget-wrapper:has(> .selector) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.related-widget-wrapper > .selector {
+  flex: 1 1 100%;
+  margin-block-start: 4px;
+}
+a.related-widget-wrapper-link { color: var(--md-sys-color-on-surface-variant); }
+/* Nothing is chosen yet, so there is nothing to change, delete or view. */
+a.related-widget-wrapper-link:not(:any-link) {
+  filter: none;
+  opacity: 0.6;
+}
+@media (max-width: 767px) {
+  /* Under the field, at the end. A table's cell scrolls instead. */
+  .related-widget-wrapper:not(td > *) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .related-widget-wrapper:not(td > *) > select { flex: 1 1 100%; }
+}
+
+/* A date and its time: rows of a word, a field and its shortcuts. The time zone note spans them. */
+.form-row p.datetime {
+  display: grid;
+  grid-template-columns: auto minmax(7.5rem, 10rem) 1fr;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+p.datetime > br { display: none; }
+.form-row .datetime input:is(.vDateField, .vTimeField) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+.form-row .datetime .datetimeshortcuts {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+.form-row .datetime .timezonewarning {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+.datetimeshortcuts :is(.date-icon, .clock-icon) {
+  top: 0;
+  background: var(--md-sys-color-primary);
+  mask: var(--_icon) center / contain no-repeat;
+}
+.datetimeshortcuts .date-icon { --_icon: var(--icon-calendar); }
+.datetimeshortcuts .clock-icon { --_icon: var(--icon-clock); }
+
+/* Popovers. Their z-index is above the app bar's 30 and the skip link's 40. */
+.calendarbox, .clockbox {
+  z-index: 50;
+  box-sizing: border-box;
+  width: 304px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid transparent;  /* High contrast drops the shadow and shows this edge. */
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--shop-surface-popover);
+  box-shadow: var(--md-sys-elevation-level2);
+  color: var(--md-sys-color-on-surface);
+}
+.clockbox { width: 160px; }
+.calendar caption, .clockbox h2 {
+  padding: 10px 40px;
+  background: none;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+  text-align: center;
+}
+.clockbox h2 { padding: 10px 8px; }
+.calendar-shortcuts {
+  padding: 4px 0 0;
+  border: 0;
+  background: none;
+}
+.calendar-cancel, .calendar-cancel:is(:hover, :focus) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* Django sets `left` from the link. `justify-self` then moves a box that would run off the window back inside it. */
+@media (min-width: 768px) {
+  @supports (position-area: center) {
+    .calendarbox, .clockbox {
+      right: 16px;
+      justify-self: left;
+    }
+  }
+}
+/* On phones they sit in the middle. The shade is a shadow: Django's ::before would cover the box's own background. */
+@media (max-width: 767px) {
+  .calendarbox, .clockbox {
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--md-sys-color-scrim) 50%, transparent);
+  }
+  .calendarbox::before, .clockbox::before { content: none; }
+}
+
+.calendar table {
+  width: 280px;
+  margin: 0 auto;
+  background: none;
+}
+.calendar th {
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+.calendar :is(td, td.nonday) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.calendar td a, .timelist a {
+  --_bg: transparent;
+  --_fg: var(--md-sys-color-on-surface);
+  background: var(--_bg);
+  color: var(--_fg);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+
+  &:focus { background: var(--_bg); color: var(--_fg); }
+  &:hover { background: color-mix(in srgb, var(--_fg) 8%, var(--_bg)); }
+  &:active { background: color-mix(in srgb, var(--_fg) 12%, var(--_bg)); }
+}
+.calendar td a {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-full);
+}
+.calendar td.today a {
+  --_fg: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+  font-weight: 500;
+}
+.calendar td.selected a {
+  --_bg: var(--md-sys-color-primary);
+  --_fg: var(--md-sys-color-on-primary);
+}
+
+/* The months' buttons, at the two ends of the heading */
+.calendarbox :is(.calendarnav-previous, .calendarnav-next) {
+  top: 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0;
+  text-indent: 0;
+}
+.calendarbox .calendarnav-previous {
+  --_icon: var(--icon-chevron-left);
+  inset-inline: 10px auto;
+}
+.calendarbox .calendarnav-next {
+  --_icon: var(--icon-chevron-right);
+  inset-inline: auto 10px;
+}
+:is(.calendarnav-previous, .calendarnav-next)::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  mask: var(--_icon) center / contain no-repeat;
+}
+[dir="rtl"] :is(.calendarnav-previous, .calendarnav-next)::before { transform: scaleX(-1); }
+
+.timelist a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--shop-button-height);
+  padding: 0 8px;
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.timelist a:focus-visible { outline-offset: -3px; }  /* the rows touch, and the box may scroll */
+
+/* The two-list selector. Each list is a box of a heading, a filter and the list itself. */
+.selector {
+  float: none;
+  gap: 16px 8px;
+  min-width: 0;
+}
+.selector :is(.selector-available, .selector-chosen) {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.selector :is(.selector-available-title, .selector-chosen-title) {
+  padding: 12px 16px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-bottom: 0;
+  border-radius: var(--md-sys-shape-corner-small) var(--md-sys-shape-corner-small) 0 0;
+  background: var(--shop-surface-inset);
+  color: var(--md-sys-color-on-surface-variant);
+
+  & label {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    color: var(--md-sys-color-on-surface);
+    font: var(--md-sys-typescale-title-small);
+    letter-spacing: var(--md-sys-typescale-title-small-tracking);
+    overflow-wrap: anywhere;
+  }
+  & .helptext {
+    margin: 0;
+    padding: 0;
+    font: var(--md-sys-typescale-body-small);
+    letter-spacing: var(--md-sys-typescale-body-small-tracking);
+  }
+}
+.selector .selector-chosen-title {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+
+  & label { color: inherit; }
+}
+
+/* The filter field, with its icon laid over its start */
+.selector .selector-filter {
+  display: grid;
+  align-items: center;
+  padding: 8px;
+  border-color: var(--md-sys-color-outline);
+}
+.selector .selector-filter :is(label, input) { grid-area: 1 / 1; }
+.selector .selector-filter input {
+  width: 100%;
+  height: 40px;
+  padding-inline: 44px 12px;
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+.selector .selector-filter label, .inline-group .aligned .selector .selector-filter label {
+  justify-self: start;
+  float: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  margin-inline-start: 12px;
+}
+.selector .search-label-icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: var(--md-sys-color-on-surface-variant);
+  mask: var(--icon-search) center / contain no-repeat;
+}
+
+.selector select, .form-row .selector select[multiple] {
+  flex: none;
+  height: 280px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  border-radius: 0 0 var(--md-sys-shape-corner-small) var(--md-sys-shape-corner-small);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+.selector option {
+  padding: 6px 8px;
+  border-radius: var(--md-sys-shape-corner-extra-small);
+}
+/* "2 selected options not visible (click to clear)", under a filtered list of chosen ones */
+.selector .selector-chosen--with-filtered select, .form-row .selector .selector-chosen--with-filtered select[multiple] {
+  height: 240px;
+  border-radius: 0;
+}
+.selector .selector-chosen .list-footer-display {
+  margin: 0;
+  border-color: var(--md-sys-color-outline);
+  border-radius: 0 0 var(--md-sys-shape-corner-small) var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.selector .list-footer-display__clear { color: var(--md-sys-color-primary); }
+
+.selector :is(.selector-chooseall, .selector-clearall) {
+  align-self: center;
+  margin: 4px 0 0;
+  overflow: visible;
+  white-space: normal;
+}
+.selector :is(.selector-add, .selector-remove) {
+  color: var(--md-sys-color-primary);
+  font-size: 0;
+  text-indent: 0;
+}
+.selector button:disabled {
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.6;
+}
+
+/* Its arrows point at the other list: across, or down and up where the lists are stacked */
+.selector ul.selector-chooser {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  background: none;
+  transform: none;
+}
+.selector .selector-chooser li {
+  float: none;
+  padding: 0;
+  line-height: 0;
+}
+.selector .selector-add { --_icon: var(--icon-chevron-right); }
+.selector .selector-remove { --_icon: var(--icon-chevron-left); }
+.selector .selector-chooser button::before {
+  content: "";
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: currentColor;
+  mask: var(--_icon) center / contain no-repeat;
+}
+[dir="rtl"] .selector .selector-chooser button::before { transform: scaleX(-1); }
+
+.selector.stacked {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 480px;
+  margin-inline-end: auto;
+}
+.selector.stacked :is(.selector-chooseall, .selector-clearall) { display: none; }
+.selector.stacked > *, .stacked .selector-available input, .stacked select { width: auto; }
+.stacked ul.selector-chooser { flex-direction: row; }
+.stacked .selector-chooser button::before, [dir="rtl"] .stacked .selector-chooser button::before { transform: rotate(90deg); }
+
+@media (max-width: 767px) {
+  .selector ul.selector-chooser { flex-direction: row; }
+  .selector .selector-chooser button::before, [dir="rtl"] .selector .selector-chooser button::before {
+    transform: rotate(90deg);
+  }
+  .selector select, .form-row .selector select[multiple] {
+    height: 200px;
+    max-height: none;
+  }
+  /* At less than 16px an iPhone zooms in when the field takes focus. */
+  .selector .selector-filter input, .selector select, .form-row .selector select[multiple] {
+    font: var(--md-sys-typescale-body-large);
+    letter-spacing: var(--md-sys-typescale-body-large-tracking);
+  }
+}
+
+/* Files. The file's name is the browser's own text. */
+.form-row p.file-upload {
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+  overflow-wrap: anywhere;
+}
+input[type=file], .form-row input[type=file] {
+  max-width: 100%;
+  margin: 0;
+  border-radius: var(--shop-button-corner);
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+
+  &::file-selector-button {
+    box-sizing: border-box;
+    height: var(--shop-button-height);
+    margin: 0;
+    margin-inline-end: 16px;
+    padding: 0 20px;
+    border: 1px solid transparent;
+    border-radius: var(--shop-button-corner);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    cursor: pointer;
+    font: var(--md-sys-typescale-label-large);
+    letter-spacing: var(--md-sys-typescale-label-large-tracking);
+    transition:
+      background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+      border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+  }
+  &:hover::file-selector-button {
+    background:
+      color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
+  }
+  &:active::file-selector-button {
+    border-radius: var(--md-sys-shape-corner-small);
+    background:
+      color-mix(in srgb, var(--md-sys-color-on-secondary-container) 12%, var(--md-sys-color-secondary-container));
+  }
+}
+span.clearable-file-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  margin-inline-start: 12px;
+
+  & label {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    color: var(--md-sys-color-on-surface);
+    font: var(--md-sys-typescale-body-medium);
+  }
+}
+
+/* Windows high contrast */
+@media (forced-colors: active) {
+  .datetimeshortcuts :is(.date-icon, .clock-icon), .selector .search-label-icon { forced-color-adjust: none; }
+  .calendar td.selected a {
+    --_bg: SelectedItem;
+    --_fg: SelectedItemText;
+    forced-color-adjust: none;
+  }
+}

@@ -1,28 +1,12 @@
 {% extends "admin/change_list.html" %}
 {% load i18n %}
 
-{% block extrastyle %}
-{{ block.super }}
-<style>
-  .payment-totals-scroll { overflow-x: auto; }
-  .payment-totals td { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  /* The admin removes the padding of headings in #changelist. This lines them up with the cells below. */
-  #changelist .payment-totals thead th { padding: 5px 8px; }
-  .payment-totals thead th:not(:first-child) { text-align: end; }
-  .payment-totals tbody th { white-space: nowrap; }
-  .payment-totals .visually-hidden {
-    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-  }
-</style>
-{% endblock %}
-
 {% block result_list %}
 <section class="module payment-totals" aria-labelledby="payment-totals-heading">
   <h2 id="payment-totals-heading">{% translate "Totals for this list" %}</h2>
   <p class="help" id="payment-totals-help">{% translate "Counts only paid payments that match the filters and search, across all pages. Test and live money are never added together. Net is received minus refunded." %}</p>
   {% if payment_totals %}
-  <div class="payment-totals-scroll">
+  <div tabindex="0" role="group" aria-labelledby="payment-totals-heading" class="payment-totals-scroll">
     <table aria-labelledby="payment-totals-heading" aria-describedby="payment-totals-help">
       <thead>
         <tr>
