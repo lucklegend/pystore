@@ -195,6 +195,9 @@ class OrderStatusForm(forms.ModelForm):
         if "status" not in self.changed_data:
             return self.instance.status
         status = self.cleaned_data["status"]
+        # Its stock may have been returned already. Pending would let it be cancelled, and the stock returned, again.
+        if status == Order.Status.PENDING and self.instance.status == Order.Status.CANCELLED:
+            raise forms.ValidationError("A cancelled order can't go back to pending.")
         # Pending hands the order to the expiry job and to Pay now again, with the money already taken.
         # An order marked paid by hand, with no payment, can still go back.
         if status == Order.Status.PENDING and holds_paid_payment(self.instance.pk):
@@ -225,9 +228,9 @@ class OrderAdmin(admin.ModelAdmin):
 
         A payment can land after the form was validated: on the changelist, every row is validated before the
         transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
-        if the order's status moved since the page was rendered, and pending is still refused for an order with
-        a paid payment. Cancelling flags the order's unrefunded paid payments for a refund, and leaving cancelled with a
-        payment still flagged warns staff.
+        if the order's status moved since the page was rendered, and pending is still refused for an order that is
+        cancelled or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund, and
+        leaving cancelled with a payment still flagged warns staff.
         """
         if not change:
             super().save_model(request, obj, form, change)
@@ -246,6 +249,10 @@ class OrderAdmin(admin.ModelAdmin):
                     current,
                     f"Order #{obj.pk} changed while you were editing it, so its status wasn't saved. "
                     "Reload the page and try again.",
+                )
+            elif obj.status == Order.Status.PENDING and current.status == Order.Status.CANCELLED:
+                self.refuse_status(
+                    request, obj, current, f"Order #{obj.pk} is cancelled, so it can't go back to pending."
                 )
             elif obj.status == Order.Status.PENDING and holds_paid_payment(obj.pk):
                 self.refuse_status(

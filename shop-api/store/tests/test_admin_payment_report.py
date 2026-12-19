@@ -444,4 +444,18 @@ class AccessTests(PaymentListTestCase):
         payment.refresh_from_db()
         self.assertIsNotNone(payment.refunded_at)
         self.assertFalse(payment.needs_refund)
+
+    def test_a_payment_whose_order_left_the_filter_before_staff_confirmed_is_still_marked(self):
+        payment = self.paid("cs_alpha", order=self.order())
+        url = f"{LIST}?order_state=paid_pending"
+        selected = {"action": "mark_refunded_action", ACTION_CHECKBOX_NAME: [payment.pk]}
+        page = self.staff_client.post(url, selected | {"index": 0})
+        self.assertTemplateUsed(page, "admin/store/payment/mark_refunded_confirmation.html")
+        # Another staff member sets the order to Paid while the confirmation page is open.
+        Order.objects.filter(pk=payment.order_id).update(status=Order.Status.PAID)
+
+        self.staff_client.post(url, selected | {"post": "yes"})
+
+        payment.refresh_from_db()
+        self.assertIsNotNone(payment.refunded_at)
         self.assertEqual(self.listed(needs_refund="yes"), set())

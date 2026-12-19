@@ -38,7 +38,7 @@ def mark_refunded_action(
     if queryset.model is not Payment or not is_payments_staff(request.user):
         raise PermissionDenied
     if request.POST.get("post") == "yes":
-        record_refunds(modeladmin, request, queryset)
+        record_refunds(modeladmin, request)
         return None
     markable = []
     skipped = []
@@ -73,18 +73,19 @@ def mark_refunded_action(
     return TemplateResponse(request, "admin/store/payment/mark_refunded_confirmation.html", context)
 
 
-def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest, queryset: QuerySet[Payment]) -> None:
+def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest) -> None:
     """Mark the confirmed payments refunded, log each, and tell staff what happened.
 
     Only the payments the confirmation page posted are marked: those staff saw listed as paid. mark_refunded marks
-    whatever is paid when it takes the lock, so a payment paid after the page loaded must never reach it. Django's
-    queryset is the whole filtered list when select_across is posted, so it only narrows the posted ids, never adds
-    to them. mark_refunded checks each payment again under lock, so one refunded since the page loaded is skipped.
+    whatever is paid when it takes the lock, so a payment paid after the page loaded must never reach it. The
+    action's own queryset isn't used: it is the whole filtered list when select_across is posted, and it loses a
+    confirmed payment that stopped matching the list's filters while the page was open. mark_refunded checks each
+    payment again under lock, so one refunded since the page loaded is skipped.
     """
     posted = set(request.POST.getlist(ACTION_CHECKBOX_NAME))
     # A refund is never recorded without its history entry: it can't be undone here, and the entry is its record.
     with transaction.atomic():
-        marked = mark_refunded(queryset.filter(pk__in=posted).values_list("pk", flat=True))
+        marked = mark_refunded(modeladmin.get_queryset(request).filter(pk__in=posted).values_list("pk", flat=True))
         for payment in marked:
             modeladmin.log_change(request, payment, "Marked as refunded.")
     if marked:
@@ -94,8 +95,7 @@ def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest, queryset:
             % {"count": len(marked)},
             messages.SUCCESS,
         )
-    # Counted from what the page posted: a payment refunded meanwhile drops out of the queryset when the list is
-    # filtered to "Awaiting refund".
+    # Counted from what the page posted, so every payment staff confirmed is accounted for.
     skipped = len(posted - {str(payment.pk) for payment in marked})
     if skipped:
         modeladmin.message_user(

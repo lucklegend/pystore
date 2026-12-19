@@ -310,6 +310,18 @@ class ConfirmTests(RefundActionTestCase):
             [(SUCCESS, "1 payment marked as refunded."), (WARNING, ONE_SKIPPED)],
         )
 
+    def test_a_confirmed_payment_that_left_the_filtered_list_is_still_marked(self):
+        payment = self.paid(self.order(Order.Status.CANCELLED), "cs_1", needs_refund=True)
+        awaiting = Payment.objects.filter(needs_refund=True, refunded_at__isnull=True)
+        # Another staff member unticked Needs refund on the order while the confirmation page was open.
+        Payment.objects.filter(pk=payment.pk).update(needs_refund=False)
+
+        request, _ = self.act([payment], confirm=True, queryset=awaiting)
+
+        self.assertTrue(self.refunded(payment))
+        self.assertEqual(self.history(payment), ["Marked as refunded."])
+        self.assertEqual(self.notices(request), [(SUCCESS, "1 payment marked as refunded.")])
+
     def test_with_none_left_to_mark_only_the_skipped_warning_shows(self):
         order = self.order(Order.Status.CANCELLED)
         payments = [self.paid(order, "cs_1"), self.paid(order, "cs_2")]

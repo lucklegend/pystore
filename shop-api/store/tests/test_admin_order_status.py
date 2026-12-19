@@ -1,5 +1,5 @@
 """The order admin's status edits: only a status staff changed is saved, and only on a page showing the current one,
-a paid order can't go back to pending, cancelling one flags its unrefunded payment for a refund, leaving cancelled
+a paid or cancelled order can't go back to pending, cancelling one flags its unrefunded payment for a refund, leaving cancelled
 with a payment still flagged warns, and a refused status is neither logged nor reported as saved."""
 from unittest.mock import patch
 
@@ -16,6 +16,7 @@ from .factories import make_payment
 from .test_admin_payments import CHANGELIST, PaymentAdminTestCase, pay, posted_form
 
 NO_UNPAYING = "This order has a paid payment, so it can't go back to pending."
+NO_UNCANCELLING = "A cancelled order can't go back to pending."
 STALE = "Order #{} changed while you were editing it, so its status wasn't saved. Reload the page and try again."
 STILL_FLAGGED = "Order #{} still has a payment marked as needing a refund. Untick it if no refund is due."
 
@@ -163,6 +164,66 @@ class UnpayingTests(OrderStatusTestCase):
         self.assert_status(order, Order.Status.PAID)
         self.assertIn(
             (ERROR, f"Order #{order.pk} has a paid payment, so its status was left as Paid."), self.notices(response)
+        )
+
+
+class UncancellingTests(OrderStatusTestCase):
+    """Cancelling returned the stock. Back at pending, the order could be cancelled again and return it twice."""
+
+    def cancelled_by_the_shopper(self) -> Order:
+        return cancel_order(self.order(), None)
+
+    def test_an_unpaid_cancelled_order_cannot_be_set_back_to_pending(self):
+        order = self.cancelled_by_the_shopper()
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+
+        response = self.client.post(self.change_url(order), data | {"status": ["pending"], "_save": ["Save"]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["adminform"].form.errors["status"], [NO_UNCANCELLING])
+        self.assert_status(order, Order.Status.CANCELLED)
+
+    def test_a_cancelled_order_whose_payment_was_refunded_cannot_either(self):
+        order = self.cancelled_by_the_shopper()
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+        mark_refunded([payment.pk])
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+
+        response = self.client.post(self.change_url(order), data | {"status": ["pending"], "_save": ["Save"]})
+
+        self.assertEqual(response.context["adminform"].form.errors["status"], [NO_UNCANCELLING])
+        self.assert_status(order, Order.Status.CANCELLED)
+
+    def test_the_changelist_refuses_it_too(self):
+        order = self.cancelled_by_the_shopper()
+        data = posted_form(self.client.get(CHANGELIST), "changelist-form")
+
+        response = self.client.post(
+            CHANGELIST, data | {f"{row(data, order)}-status": ["pending"], "_save": ["Save"]}
+        )
+
+        self.assertEqual(response.context["cl"].formset.errors, [{"status": [NO_UNCANCELLING]}])
+        self.assert_status(order, Order.Status.CANCELLED)
+
+    def test_a_cancel_landing_after_validation_stands_without_the_rendered_status(self):
+        order = self.order(Order.Status.PAID)
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+        del data["initial-status"]
+        save_form = OrderAdmin.save_form
+
+        def cancel_then_save_form(model_admin, request, form, change):
+            # Between the form's validation and save_model, as another staff member would.
+            Order.objects.filter(pk=order.pk).update(status=Order.Status.CANCELLED)
+            return save_form(model_admin, request, form, change)
+
+        with patch.object(OrderAdmin, "save_form", autospec=True, side_effect=cancel_then_save_form):
+            response = self.client.post(
+                self.change_url(order), data | {"status": ["pending"], "_save": ["Save"]}, follow=True
+            )
+
+        self.assert_status(order, Order.Status.CANCELLED)
+        self.assertEqual(
+            self.notices(response), [(ERROR, f"Order #{order.pk} is cancelled, so it can't go back to pending.")]
         )
 
 
