@@ -4,6 +4,7 @@ Staff refund a payment from PayMongo's dashboard, then record it here. The shop 
 """
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.contrib.admin.views.main import PAGE_VAR
 from django.contrib.auth.models import AbstractUser, AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -67,10 +68,22 @@ def mark_refunded_action(
         "markable": markable,
         "skipped": skipped,
         "action_checkbox_name": ACTION_CHECKBOX_NAME,
+        "confirm_url": first_page_url(request),
         "media": modeladmin.media,
     }
     request.current_app = modeladmin.admin_site.name
     return TemplateResponse(request, "admin/store/payment/mark_refunded_confirmation.html", context)
+
+
+def first_page_url(request: HttpRequest) -> str:
+    """The list as staff had it, filters and all, without its page number.
+
+    Django builds the list before it runs an action, and gives up with no message if the page is gone. Payments
+    marked refunded leave a filtered list, so the last page can go while staff confirm, or because they did.
+    """
+    params = request.GET.copy()
+    params.pop(PAGE_VAR, None)
+    return f"{request.path}?{params.urlencode()}" if params else request.path
 
 
 def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest) -> None:

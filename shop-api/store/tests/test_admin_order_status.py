@@ -1,5 +1,5 @@
 """The order admin's status edits: only a status staff changed is saved, and only on a page showing the current one,
-a paid or cancelled order can't go back to pending, cancelling one flags its unrefunded payment for a refund, leaving cancelled
+a paid, shipped or cancelled order can't go back to pending, cancelling one flags its unrefunded payment for a refund, leaving cancelled
 with a payment still flagged warns, and a refused status is neither logged nor reported as saved."""
 from unittest.mock import patch
 
@@ -16,6 +16,7 @@ from .factories import make_payment
 from .test_admin_payments import CHANGELIST, PaymentAdminTestCase, pay, posted_form
 
 NO_UNPAYING = "This order has a paid payment, so it can't go back to pending."
+NO_UNSHIPPING = "A shipped order can't go back to pending."
 NO_UNCANCELLING = "A cancelled order can't go back to pending."
 STALE = "Order #{} changed while you were editing it, so its status wasn't saved. Reload the page and try again."
 STILL_FLAGGED = "Order #{} still has a payment marked as needing a refund. Untick it if no refund is due."
@@ -224,6 +225,57 @@ class UncancellingTests(OrderStatusTestCase):
         self.assert_status(order, Order.Status.CANCELLED)
         self.assertEqual(
             self.notices(response), [(ERROR, f"Order #{order.pk} is cancelled, so it can't go back to pending.")]
+        )
+
+
+class UnshippingTests(OrderStatusTestCase):
+    """The goods have left. Back at pending, the order could be cancelled and its stock returned as if they hadn't."""
+
+    def shipped_then_refunded(self) -> Order:
+        order = self.order(Order.Status.SHIPPED)
+        mark_refunded([make_payment(order, "cs_1", status=Payment.Status.PAID).pk])
+        return order
+
+    def test_a_shipped_order_whose_payment_was_refunded_cannot_be_set_back_to_pending(self):
+        order = self.shipped_then_refunded()
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+
+        response = self.client.post(self.change_url(order), data | {"status": ["pending"], "_save": ["Save"]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["adminform"].form.errors["status"], [NO_UNSHIPPING])
+        self.assert_status(order, Order.Status.SHIPPED)
+
+    def test_the_changelist_refuses_it_too_for_an_order_with_no_payment(self):
+        order = self.order(Order.Status.SHIPPED)
+        data = posted_form(self.client.get(CHANGELIST), "changelist-form")
+
+        response = self.client.post(
+            CHANGELIST, data | {f"{row(data, order)}-status": ["pending"], "_save": ["Save"]}
+        )
+
+        self.assertEqual(response.context["cl"].formset.errors, [{"status": [NO_UNSHIPPING]}])
+        self.assert_status(order, Order.Status.SHIPPED)
+
+    def test_an_order_shipped_after_validation_stays_shipped_without_the_rendered_status(self):
+        order = self.order(Order.Status.PAID)
+        data = posted_form(self.client.get(self.change_url(order)), "order_form")
+        del data["initial-status"]
+        save_form = OrderAdmin.save_form
+
+        def ship_then_save_form(model_admin, request, form, change):
+            # Between the form's validation and save_model, as another staff member would.
+            Order.objects.filter(pk=order.pk).update(status=Order.Status.SHIPPED)
+            return save_form(model_admin, request, form, change)
+
+        with patch.object(OrderAdmin, "save_form", autospec=True, side_effect=ship_then_save_form):
+            response = self.client.post(
+                self.change_url(order), data | {"status": ["pending"], "_save": ["Save"]}, follow=True
+            )
+
+        self.assert_status(order, Order.Status.SHIPPED)
+        self.assertEqual(
+            self.notices(response), [(ERROR, f"Order #{order.pk} is shipped, so it can't go back to pending.")]
         )
 
 

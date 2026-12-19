@@ -1,6 +1,8 @@
 """The Payments list in /admin/: its columns, filters, search, totals and drill-down, who sees it, and that it is
 read-only apart from the "Mark selected payments as refunded" action."""
+import re
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -14,6 +16,7 @@ from django.utils import timezone
 from django.utils.text import capfirst
 
 from store.models import Order, Payment
+from store.payments import mark_refunded
 
 from .factories import make_order, make_payment, make_user
 from .test_admin_payments import CHANGELIST as ORDERS
@@ -444,6 +447,38 @@ class AccessTests(PaymentListTestCase):
         payment.refresh_from_db()
         self.assertIsNotNone(payment.refunded_at)
         self.assertFalse(payment.needs_refund)
+
+    def confirm_from_the_last_page(self, *, refunded_meanwhile: int):
+        """Open the confirmation for the only payment on page 3 of those awaiting a refund, let another staff member
+        mark some others refunded, then post the page's own form to the address it names."""
+        payments = [
+            self.paid(f"cs_{letter}", order=self.order(Order.Status.CANCELLED), needs_refund=True)
+            for letter in "abcdefghijklmnopqrstu"
+        ]
+        url = f"{LIST}?refund=awaiting&per_page=10&p=3"
+        [last] = self.page(url.removeprefix(LIST), self.staff_client).context["cl"].result_list
+        selected = {"action": "mark_refunded_action", ACTION_CHECKBOX_NAME: [last.pk]}
+        page = self.staff_client.post(url, selected | {"index": 0})
+        action = unescape(re.search(r'<form method="post" action="([^"]*)"', page.content.decode())[1])
+        mark_refunded([payment.pk for payment in payments if payment != last][:refunded_meanwhile])
+
+        response = self.staff_client.post(action, selected | {"post": "yes"}, follow=True)
+
+        last.refresh_from_db()
+        return last, response
+
+    def test_a_refund_confirmed_from_a_page_that_no_longer_exists_is_still_recorded(self):
+        payment, response = self.confirm_from_the_last_page(refunded_meanwhile=1)
+
+        self.assertIsNotNone(payment.refunded_at)
+        self.assertEqual([str(message) for message in response.context["messages"]], ["1 payment marked as refunded."])
+
+    def test_marking_the_last_payment_on_a_page_goes_back_to_the_list_with_its_filters(self):
+        payment, response = self.confirm_from_the_last_page(refunded_meanwhile=0)
+
+        self.assertIsNotNone(payment.refunded_at)
+        self.assertEqual(response.redirect_chain, [(f"{LIST}?refund=awaiting&per_page=10", 302)])
+        self.assertEqual(response.context["cl"].result_count, 20)
 
     def test_a_payment_whose_order_left_the_filter_before_staff_confirmed_is_still_marked(self):
         payment = self.paid("cs_alpha", order=self.order())

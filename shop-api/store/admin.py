@@ -174,6 +174,10 @@ def refused_status_orders(request: HttpRequest) -> set[int]:
     return getattr(request, "refused_status_orders", set())
 
 
+# Cancelling a pending order returns its stock. A cancelled order's may be back already, and a shipped one's has left.
+NEVER_BACK_TO_PENDING = frozenset({Order.Status.CANCELLED, Order.Status.SHIPPED})
+
+
 class OrderStatusForm(forms.ModelForm):
     """The order's change form, and each changelist row's. It writes the status only if staff changed it.
 
@@ -195,9 +199,10 @@ class OrderStatusForm(forms.ModelForm):
         if "status" not in self.changed_data:
             return self.instance.status
         status = self.cleaned_data["status"]
-        # Its stock may have been returned already. Pending would let it be cancelled, and the stock returned, again.
-        if status == Order.Status.PENDING and self.instance.status == Order.Status.CANCELLED:
-            raise forms.ValidationError("A cancelled order can't go back to pending.")
+        if status == Order.Status.PENDING and self.instance.status in NEVER_BACK_TO_PENDING:
+            raise forms.ValidationError(
+                f"A {self.instance.get_status_display().lower()} order can't go back to pending."
+            )
         # Pending hands the order to the expiry job and to Pay now again, with the money already taken.
         # An order marked paid by hand, with no payment, can still go back.
         if status == Order.Status.PENDING and holds_paid_payment(self.instance.pk):
@@ -229,7 +234,7 @@ class OrderAdmin(admin.ModelAdmin):
         A payment can land after the form was validated: on the changelist, every row is validated before the
         transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
         if the order's status moved since the page was rendered, and pending is still refused for an order that is
-        cancelled or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund, and
+        cancelled, shipped or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund, and
         leaving cancelled with a payment still flagged warns staff.
         """
         if not change:
@@ -250,9 +255,12 @@ class OrderAdmin(admin.ModelAdmin):
                     f"Order #{obj.pk} changed while you were editing it, so its status wasn't saved. "
                     "Reload the page and try again.",
                 )
-            elif obj.status == Order.Status.PENDING and current.status == Order.Status.CANCELLED:
+            elif obj.status == Order.Status.PENDING and current.status in NEVER_BACK_TO_PENDING:
                 self.refuse_status(
-                    request, obj, current, f"Order #{obj.pk} is cancelled, so it can't go back to pending."
+                    request,
+                    obj,
+                    current,
+                    f"Order #{obj.pk} is {current.get_status_display().lower()}, so it can't go back to pending.",
                 )
             elif obj.status == Order.Status.PENDING and holds_paid_payment(obj.pk):
                 self.refuse_status(

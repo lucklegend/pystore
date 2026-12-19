@@ -49,7 +49,7 @@ admin/delete_selected_confirmation.html. Re-check against Django's copy when upg
 {% endfor %}
 </ul>
 {% endif %}
-<form method="post">{% csrf_token %}
+<form method="post" action="{{ confirm_url }}">{% csrf_token %}
 <div>
 {# The payments staff are confirming, and no select_across: record_refunds marks only the ids posted here. #}
 {% for payment in markable %}
