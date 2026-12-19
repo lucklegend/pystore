@@ -179,7 +179,9 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 LANGUAGE_CODE = "en-us"
-TIME_ZONE = "UTC"
+# Times are stored in UTC (USE_TZ). The admin, the CMS and the payments report's days
+# show and group by Manila time, as the storefront does.
+TIME_ZONE = "Asia/Manila"
 USE_I18N = True
 USE_TZ = True
 

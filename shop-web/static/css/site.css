@@ -284,6 +284,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, .button:focus
 .shipping-card, .payment-card { margin-bottom: 20px; max-width: 480px; }
 .shipping-card h2, .payment-card h2 { font-size: 1.15rem; }
 .payment-summary { margin: 0 0 12px; }
+.payment-reference { margin: 0 0 12px; overflow-wrap: anywhere; }
+.reference { color: var(--text); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; user-select: all; }
 .payment-card .message { margin: 0 0 12px; }
 .pay-form { display: grid; gap: 6px; justify-items: start; margin-top: 4px; }
 .pay-form p { margin: 0; }

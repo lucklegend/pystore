@@ -237,11 +237,15 @@ class Payment(models.Model):
     currency = models.CharField(max_length=3)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     method = models.CharField(max_length=20, choices=Method.choices, blank=True)
-    provider_payment_id = models.CharField(max_length=100, blank=True)
-    # Money arrived for an order that was no longer pending. Staff refund it from the provider's dashboard.
+    provider_payment_id = models.CharField(max_length=100, blank=True, verbose_name="PayMongo reference")
+    # Waiting for a refund: money arrived for an order that was no longer pending, or that already held an
+    # unrefunded paid payment. Staff refund it from the provider's dashboard, and recording the refund clears it.
     needs_refund = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    # Set when staff record that they refunded the whole payment in the provider's dashboard. A refunded
+    # payment keeps status paid, which is what the provider still reports about its session.
+    refunded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

@@ -13,8 +13,11 @@ from django.utils.html import format_html_join
 from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
+# Registers PaymentAdmin. Django's autodiscovery imports only this module.
+from . import payment_admin  # noqa: F401
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
 from .payments import holds_paid_payment
+from .refund_action import is_payments_staff
 
 SHIPPING_FIELDS = [
     "shipping_label",
@@ -51,7 +54,9 @@ class OrderItemInline(admin.TabularInline):
 
 
 class PaymentInlineForm(forms.ModelForm):
-    """Lets staff clear needs_refund once they have refunded the payment, and never set it.
+    """Lets staff clear needs_refund when no refund is due, and never set it.
+
+    A refund made in PayMongo's dashboard is recorded from Payments instead, which clears the flag as well.
 
     Decided from the value the page was rendered with, which the page posts back beside the box, so a
     flag that a late payment set while the page was open is never cleared by a Save that didn't show it.
@@ -97,8 +102,8 @@ class PaymentInlineForm(forms.ModelForm):
 class PaymentInline(admin.TabularInline):
     """The order's checkout sessions, as the provider reported them.
 
-    Changed only by store.payments, except that staff clear needs_refund once they have refunded the
-    payment in PayMongo's dashboard.
+    Changed only by store.payments, except that staff clear needs_refund when no refund is due. Every staff
+    user sees it and may do that, as on the Payments list.
     """
 
     model = Payment
@@ -114,6 +119,7 @@ class PaymentInline(admin.TabularInline):
         "currency",
         "provider_payment_id",
         "needs_refund",
+        "refunded_at",
         "created_at",
         "paid_at",
     ]
@@ -122,11 +128,18 @@ class PaymentInline(admin.TabularInline):
     def has_add_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
         return False
 
+    def has_view_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
+        return is_payments_staff(request.user)
+
+    def has_change_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
+        return is_payments_staff(request.user)
+
 
 class NeedsRefundFilter(admin.SimpleListFilter):
     """Orders holding money that came in after they stopped being pending, or that staff cancelled once paid.
 
-    Refund these from PayMongo's dashboard.
+    Refund these from PayMongo's dashboard, then mark the payment refunded in Payments, which clears the flag.
+    Unticking Needs refund on the order instead says that no refund is due.
     """
 
     title = _("needs refund")
@@ -213,7 +226,7 @@ class OrderAdmin(admin.ModelAdmin):
         A payment can land after the form was validated: on the changelist, every row is validated before the
         transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
         if the order's status moved since the page was rendered, and pending is still refused for an order with
-        a paid payment. Cancelling flags the order's paid payments for a refund, and leaving cancelled with a
+        a paid payment. Cancelling flags the order's unrefunded paid payments for a refund, and leaving cancelled with a
         payment still flagged warns staff.
         """
         if not change:
@@ -242,15 +255,15 @@ class OrderAdmin(admin.ModelAdmin):
                     f"Order #{obj.pk} has a paid payment, so its status was left as {current.get_status_display()}.",
                 )
             elif obj.status == Order.Status.CANCELLED and current.status != Order.Status.CANCELLED:
-                # Only on a real cancel. A paid, unflagged payment on a cancelled order is one staff have refunded.
+                # Only on a real cancel. A payment marked refunded in Payments has had its money returned already.
                 flagged = Payment.objects.filter(
-                    order_id=obj.pk, status=Payment.Status.PAID, needs_refund=False
+                    order_id=obj.pk, status=Payment.Status.PAID, needs_refund=False, refunded_at__isnull=True
                 ).update(needs_refund=True)
                 if flagged:
                     self.message_user(
                         request,
                         f"Order #{obj.pk} has a paid payment, now marked as needing a refund. "
-                        "Refund it from PayMongo's dashboard, then untick Needs refund.",
+                        "Refund it from PayMongo's dashboard, then mark it refunded in Payments.",
                         messages.WARNING,
                     )
             if (

@@ -2,10 +2,12 @@
 from html.parser import HTMLParser
 
 from django.contrib import admin
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from store.admin import OrderAdmin, PaymentInline
 from store.models import Order, Payment
@@ -199,6 +201,35 @@ class PaymentInlineTests(PaymentAdminTestCase):
             [name for name in inline.fields if name not in inline.readonly_fields], ["needs_refund"]
         )
 
+    def test_the_inline_shows_the_paymongo_reference_and_when_the_payment_was_refunded(self):
+        order = self.order(Order.Status.CANCELLED)
+        make_payment(
+            order, "cs_1", status=Payment.Status.PAID, provider_payment_id="pay_shown", refunded_at=timezone.now()
+        )
+
+        response = self.client.get(f"{CHANGELIST}{order.pk}/change/")
+
+        self.assertContains(response, "PayMongo reference")
+        self.assertContains(response, "pay_shown")
+        self.assertContains(response, "Refunded at")
+        self.assertNotContains(response, "checkout.example")
+
+    def test_staff_with_no_payment_permission_see_the_inline_and_can_clear_needs_refund(self):
+        staff = make_user(is_staff=True)
+        staff.user_permissions.add(*Permission.objects.filter(codename__in=["view_order", "change_order"]))
+        self.client.force_login(staff)
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+        url = f"{CHANGELIST}{order.pk}/change/"
+        data = posted_form(self.client.get(url), "order_form")
+        self.assertEqual(data["payments-0-needs_refund"], ["on"])
+        del data["payments-0-needs_refund"]
+
+        self.client.post(url, data | {"_save": ["Save"]})
+
+        payment.refresh_from_db()
+        self.assertFalse(payment.needs_refund)
+
     def form_data(self, order: Order, payment: Payment, **overrides) -> dict[str, str]:
         """The change page's post as a browser sends it for these rows, the box unticked unless overridden.
 
@@ -268,6 +299,15 @@ class PaymentInlineTests(PaymentAdminTestCase):
         self.assertEqual(
             (payment.status, str(payment.amount), payment.session_id), ("open", "30.00", "cs_1")
         )
+
+    def test_refunded_at_cannot_be_posted_from_the_order_page(self):
+        order = self.order(Order.Status.CANCELLED)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID, needs_refund=True)
+
+        self.save(order, payment, **{"payments-0-refunded_at_0": "2026-12-01", "payments-0-refunded_at_1": "10:00"})
+
+        payment.refresh_from_db()
+        self.assertIsNone(payment.refunded_at)
 
     def test_a_forged_rendered_value_still_cannot_set_it(self):
         order = self.order(Order.Status.PAID)

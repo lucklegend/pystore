@@ -603,3 +603,84 @@ class OrderPaymentFieldTests(PaymentApiTestCase):
         Order.objects.filter(pk=self.order.pk).update(status=Order.Status.CANCELLED)
 
         self.assertEqual(self.payment_field()["status"], Payment.Status.PAID)
+
+    def test_shows_the_reference_and_no_refund_of_a_paid_payment(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, provider_payment_id="pay_123", paid_at=timezone.now())
+
+        field = self.payment_field()
+
+        self.assertEqual(field["provider_payment_id"], "pay_123")
+        self.assertIsNone(field["refunded_at"])
+
+    def test_an_unpaid_payment_shows_an_empty_reference_and_no_refund(self):
+        make_payment(self.order, "cs_open")
+
+        field = self.payment_field()
+
+        self.assertEqual(field["provider_payment_id"], "")
+        self.assertIsNone(field["refunded_at"])
+
+    def test_exposes_only_the_whitelisted_fields(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, needs_refund=True, paid_at=timezone.now())
+
+        self.assertEqual(set(self.payment_field()), {"status", "method", "paid_at", "provider_payment_id", "refunded_at"})
+
+    def test_shows_the_unflagged_paid_payment_over_a_newer_flagged_one(self):
+        make_payment(self.order, "cs_first", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_first")
+        make_payment(self.order, "cs_second", status=Payment.Status.PAID, needs_refund=True, provider_payment_id="pay_second")
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_first")
+
+    def test_shows_an_unrefunded_paid_payment_over_a_refunded_one(self):
+        make_payment(
+            self.order, "cs_old", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_old",
+            refunded_at=timezone.now(),
+        )
+        make_payment(self.order, "cs_new", status=Payment.Status.PAID, age_minutes=20, provider_payment_id="pay_new")
+
+        self.assertEqual(self.payment_field()["provider_payment_id"], "pay_new")
+
+    def test_a_pending_order_shows_a_newer_open_session_over_its_refunded_payment(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=timezone.now())
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+
+        field = self.payment_field()
+
+        self.assertEqual(field["status"], Payment.Status.OPEN)
+        self.assertIsNone(field["refunded_at"])
+
+    def test_a_pending_order_shows_the_refunded_payment_over_a_newer_expired_session(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=timezone.now())
+        make_payment(self.order, "cs_expired", status=Payment.Status.EXPIRED)
+
+        field = self.payment_field()
+
+        self.assertEqual(field["status"], Payment.Status.PAID)
+        self.assertIsNotNone(field["refunded_at"])
+
+    def test_a_cancelled_order_shows_the_refunded_payment_over_a_newer_open_session(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=timezone.now())
+        make_payment(self.order, "cs_open", status=Payment.Status.OPEN)
+        Order.objects.filter(pk=self.order.pk).update(status=Order.Status.CANCELLED)
+
+        field = self.payment_field()
+
+        self.assertEqual(field["status"], Payment.Status.PAID)
+        self.assertIsNotNone(field["refunded_at"])
+
+    def test_another_shoppers_order_is_a_404_and_shows_no_payment(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID, provider_payment_id="pay_123")
+        self.client.force_authenticate(make_user())
+
+        response = self.client.get(f"/api/orders/{self.order.pk}/")
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertNotIn("pay_123", response.content.decode())
+
+    def test_pay_is_allowed_on_a_pending_order_whose_only_paid_payment_is_refunded(self):
+        make_payment(self.order, "cs_refunded", status=Payment.Status.PAID, refunded_at=timezone.now())
+
+        response = self.client.post(pay_url(self.order.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data, {"checkout_url": "https://checkout.example/cs_new1"})

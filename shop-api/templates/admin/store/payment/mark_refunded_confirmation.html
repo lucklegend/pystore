@@ -1,0 +1,64 @@
+{% extends "admin/base_site.html" %}
+{% load i18n l10n admin_urls static %}
+{% comment %}
+The "Mark selected payments as refunded" confirmation (store/refund_action.py), built like Django 5.2's
+admin/delete_selected_confirmation.html. Re-check against Django's copy when upgrading.
+{% endcomment %}
+
+{% block extrahead %}
+    {{ block.super }}
+    {{ media }}
+    <script src="{% static 'admin/js/cancel.js' %}" async></script>
+{% endblock %}
+
+{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }} mark-refunded-confirmation{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+&rsaquo; {% translate 'Mark as refunded' %}
+</div>
+{% endblock %}
+
+{% block content %}
+<p>{% translate "Only do this once you have refunded the whole amount in PayMongo's dashboard. The shop doesn't send refunds, and this can't be undone here." %}</p>
+<h2>{% translate "Will be marked as refunded" %}</h2>
+<ul>
+{% for payment in markable %}
+    <li><a href="{% url 'admin:store_order_change' payment.order_id %}">{% blocktranslate with order=payment.order_id %}Order #{{ order }}{% endblocktranslate %}</a> ({{ payment.order.get_status_display }})
+    · {{ payment.amount|floatformat:"2g" }} {{ payment.currency }}
+    · {{ payment.get_mode_display }}
+    {% if payment.method %}· {{ payment.get_method_display }}{% endif %}
+    {% if payment.provider_payment_id %}· {{ payment.provider_payment_id }}{% endif %}</li>
+{% endfor %}
+</ul>
+{% if skipped %}
+<h2>{% translate "Will be skipped" %}</h2>
+<ul>
+{% for payment in skipped %}
+    <li><a href="{% url 'admin:store_order_change' payment.order_id %}">{% blocktranslate with order=payment.order_id %}Order #{{ order }}{% endblocktranslate %}</a>
+    · {{ payment.amount|floatformat:"2g" }} {{ payment.currency }}
+    {# Only a paid payment is ever refunded, so a payment with no refund date is one that was never paid. #}
+    {% if payment.refunded_at %}
+    · {% blocktranslate with date=payment.refunded_at|date:"DATETIME_FORMAT" %}already refunded on {{ date }}{% endblocktranslate %}
+    {% else %}
+    · {% blocktranslate with status=payment.get_status_display %}{{ status }}: not paid{% endblocktranslate %}
+    {% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+<form method="post">{% csrf_token %}
+<div>
+{# The payments staff are confirming, and no select_across: record_refunds marks only the ids posted here. #}
+{% for payment in markable %}
+<input type="hidden" name="{{ action_checkbox_name }}" value="{{ payment.pk|unlocalize }}">
+{% endfor %}
+<input type="hidden" name="action" value="mark_refunded_action">
+<input type="hidden" name="post" value="yes">
+<input type="submit" value="{% translate 'Yes, mark as refunded' %}">
+<a href="#" class="button cancel-link">{% translate "No, take me back" %}</a>
+</div>
+</form>
+{% endblock %}

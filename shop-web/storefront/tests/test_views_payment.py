@@ -20,6 +20,8 @@ from .helpers import CHECKOUT_URL, STAFF, StorefrontTestCase, address, order, pa
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 ALICE = {"username": "alice"}
+PAID = {"status": "paid", "method": "gcash", "paid_at": "2099-01-03T03:04:05Z", "provider_payment_id": "pay_abc123", "refunded_at": None}
+REFUNDED = {**PAID, "refunded_at": "2099-01-05T03:04:05Z"}
 
 
 class HttpsCheckoutUrlTests(StorefrontTestCase):
@@ -79,6 +81,13 @@ class PaymentStateTests(StorefrontTestCase):
 
     def test_an_unreadable_deadline_does_not_make_an_order_overdue(self):
         self.assertFalse(payment_state(order(pay_by="soon"), ALICE, NOW)["overdue"])
+
+    def test_a_pending_order_whose_paid_payment_was_refunded_is_not_settled_and_can_be_paid_again(self):
+        refunded = {**PAID, "refunded_at": "2026-06-01T11:30:00Z"}
+
+        state = payment_state(order(pay_by="2026-06-01T12:00:01Z", payment=refunded), ALICE, NOW)
+
+        self.assertEqual(state, {"overdue": False, "payable": True, "settled": False})
 
 
 class CheckoutPaymentTests(StorefrontTestCase):
@@ -219,6 +228,19 @@ class PaymentReturnTests(StorefrontTestCase):
         self.assertEqual(self.messages(response), ["Order #7 was cancelled, and we'll refund your payment."])
         self.assertEqual([m.level for m in django_messages.get_messages(response.wsgi_request)], [django_messages.WARNING])
 
+    def test_a_cancelled_order_whose_payment_was_refunded_says_so_as_information(self):
+        refunded = order(7, status="cancelled", pay_by=None, payment=REFUNDED)
+
+        response = self.come_back(refunded)
+
+        self.assertEqual(self.messages(response), ["Order #7 was cancelled, and your payment has been refunded."])
+        self.assertEqual([m.level for m in django_messages.get_messages(response.wsgi_request)], [django_messages.INFO])
+
+    def test_a_pending_order_whose_payment_was_refunded_is_still_waiting_for_payment(self):
+        response = self.come_back(order(7, payment=REFUNDED))
+
+        self.assertIn("We haven't received your payment for order #7 yet.", self.messages(response)[0])
+
     def test_a_cancelled_unpaid_order_says_there_is_nothing_to_pay(self):
         response = self.come_back(order(7, status="cancelled", pay_by=None))
 
@@ -317,6 +339,62 @@ class OrderPageTests(StorefrontTestCase):
         self.assertNotIn("Pay now", html)
         self.assertNotIn("Not paid yet", html)
         self.assertNotIn("Check for your payment", html)
+
+    def test_a_paid_order_shows_the_paymongo_reference(self):
+        html = self.show(order(7, status="paid", pay_by=None, payment=PAID))
+
+        self.assertIn('PayMongo reference: <span class="reference">pay_abc123</span>', html)
+        self.assertNotIn("Refunded on", html)
+
+    def test_a_pending_order_holding_a_paid_payment_shows_the_reference(self):
+        html = self.show(order(7, payment=PAID))
+
+        self.assertIn('<span class="reference">pay_abc123</span>', html)
+
+    def test_a_shipped_order_with_a_refunded_payment_says_when_and_keeps_the_reference(self):
+        html = self.show(order(7, status="shipped", pay_by=None, payment=REFUNDED))
+
+        self.assertRegex(html, r"Paid by GCash on .*?3 Jan 2099, 11:04 AM.*?\. Refunded on .*?5 Jan 2099, 11:04 AM")
+        self.assertIn('<span class="reference">pay_abc123</span>', html)
+
+    def test_a_cancelled_order_with_a_refunded_payment_has_no_warning_box(self):
+        html = self.show(order(7, status="cancelled", pay_by=None, payment=REFUNDED))
+
+        self.assertNotIn("we&#x27;ll refund", html.replace("'", "&#x27;"))
+        self.assertNotIn("message warning", html)
+        self.assertIn("Refunded on", html)
+        self.assertIn('<span class="reference">pay_abc123</span>', html)
+
+    def test_a_cancelled_order_still_owed_a_refund_keeps_the_warning_box_and_the_reference(self):
+        html = self.show(order(7, status="cancelled", pay_by=None, payment=PAID))
+
+        self.assertIn("message warning", html)
+        self.assertIn('<span class="reference">pay_abc123</span>', html)
+
+    def test_a_pending_order_whose_payment_was_refunded_can_be_paid_again_and_says_so(self):
+        html = self.show(order(7, payment=REFUNDED))
+
+        self.assertIn("Pay now", html)
+        self.assertIn("Not paid yet.", html)
+        self.assertRegex(html, r"Your last payment was refunded on .*?5 Jan 2099, 11:04 AM.*?\. PayMongo reference: ")
+        self.assertIn('<span class="reference">pay_abc123</span>', html)
+
+    def test_no_reference_line_without_an_id_or_for_an_open_or_unpaid_payment(self):
+        for shown in (
+            order(7, status="paid", pay_by=None, payment={**PAID, "provider_payment_id": ""}),
+            order(7, payment={"status": "open", "method": "", "paid_at": None, "provider_payment_id": "", "refunded_at": None}),
+            order(7, payment={"status": "open", "method": "", "paid_at": None, "provider_payment_id": "pay_x", "refunded_at": None}),
+            order(7, status="cancelled", pay_by=None, payment=None),
+            order(7),
+        ):
+            with self.subTest(payment=shown["payment"]):
+                self.assertNotIn("PayMongo reference", self.show(shown))
+
+    def test_a_reference_is_escaped(self):
+        html = self.show(order(7, status="paid", pay_by=None, payment={**PAID, "provider_payment_id": "pay_<b>x</b>"}))
+
+        self.assertIn("pay_&lt;b&gt;x&lt;/b&gt;", html)
+        self.assertNotIn("pay_<b>", html)
 
     def test_order_list_offers_pay_only_on_payable_orders(self):
         self.log_in()

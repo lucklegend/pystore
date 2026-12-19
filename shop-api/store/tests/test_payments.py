@@ -16,7 +16,9 @@ from store.payments import (
     PaymentUnavailable,
     check_payment,
     confirm_session,
+    holds_paid_payment,
     mark_paid,
+    mark_refunded,
     sessions_to_check,
     start_payment,
 )
@@ -686,3 +688,125 @@ class PendingOrderHoldingAPaidPaymentTests(PaymentTestCase):
         self.assertEqual(Payment.objects.get(session_id="cs_open").paid_at, first)
         self.assertEqual(self.reload().status, Order.Status.PENDING)
         self.assertEqual(self.refunds(), [("cs_paid", "paid", False), ("cs_open", "paid", True)])
+
+
+class RefundedPaymentTests(PaymentTestCase):
+    """0010: a payment staff recorded as refunded no longer counts as money held for the order, and stays paid."""
+
+    def setUp(self):
+        super().setUp()
+        self.refunded_at = timezone.now() - timedelta(days=1)
+        self.refunded = make_payment(
+            self.order, "cs_refunded", status=Payment.Status.PAID, age_minutes=10, refunded_at=self.refunded_at
+        )
+
+    def payment(self, session_id: str) -> Payment:
+        return Payment.objects.get(session_id=session_id)
+
+    def test_a_refunded_payment_is_not_held_but_an_unrefunded_one_is(self):
+        self.assertFalse(holds_paid_payment(self.order.pk))
+
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+
+        self.assertTrue(holds_paid_payment(self.order.pk))
+
+    def test_pay_makes_a_new_session_once_the_only_paid_payment_is_refunded(self):
+        url = start_payment(self.order, self.user, self.gateway)
+
+        self.assertEqual(url, "https://checkout.example/cs_new1")
+        self.assertEqual(self.statuses(), {"cs_refunded": "paid", "cs_new1": "open"})
+
+    def test_pay_is_still_refused_while_a_second_paid_payment_is_unrefunded(self):
+        make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+
+        with self.assertRaises(ValidationError) as caught:
+            start_payment(self.order, self.user, self.gateway)
+
+        self.assertEqual(self.detail(caught), ALREADY_PAID)
+        self.assertEqual(self.gateway.calls, [])
+
+    def test_a_new_payment_marks_the_order_paid_and_is_not_flagged(self):
+        make_payment(self.order, "cs_open", age_minutes=5)
+        self.gateway.add("cs_open")
+        self.gateway.pay("cs_open")
+
+        check_payment(self.order, self.gateway)
+
+        payment = self.payment("cs_open")
+        self.assertEqual(self.reload().status, Order.Status.PAID)
+        self.assertEqual((payment.status, payment.needs_refund), ("paid", False))
+
+    def test_cancelling_returns_the_stock_rather_than_refusing(self):
+        cancel_order(self.order, self.gateway)
+
+        refunded = self.payment("cs_refunded")
+        self.product.refresh_from_db()
+        self.assertEqual(self.reload().status, Order.Status.CANCELLED)
+        # make_order reserved nothing, so 10 in stock plus the 3 returned.
+        self.assertEqual(self.product.stock, 13)
+        self.assertEqual((refunded.status, refunded.refunded_at, refunded.needs_refund), ("paid", self.refunded_at, False))
+
+    def test_a_webhook_for_the_refunded_session_is_not_asked_about_and_changes_nothing(self):
+        # PayMongo still reports a refunded payment's session paid.
+        self.gateway.add("cs_refunded", "paid", method="gcash", payment_id="pay_cs_refunded")
+
+        confirm_session("cs_refunded", self.gateway)
+
+        refunded = self.payment("cs_refunded")
+        self.assertEqual(self.gateway.calls, [])
+        self.assertEqual((refunded.status, refunded.refunded_at, refunded.needs_refund), ("paid", self.refunded_at, False))
+
+    def test_mark_refunded_marks_paid_unrefunded_payments_and_clears_their_flag(self):
+        other = make_order(self.user, [(self.product, 3)], status=Order.Status.CANCELLED)
+        flagged = make_payment(other, "cs_flagged", status=Payment.Status.PAID, needs_refund=True)
+        unflagged = make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+
+        mark_refunded([flagged.pk, unflagged.pk])
+
+        for session_id in ("cs_flagged", "cs_paid"):
+            with self.subTest(session_id):
+                payment = self.payment(session_id)
+                self.assertIsNotNone(payment.refunded_at)
+                self.assertEqual((payment.status, payment.needs_refund), ("paid", False))
+
+    def test_mark_refunded_skips_open_expired_and_already_refunded_payments(self):
+        still_open = make_payment(self.order, "cs_open")
+        expired = make_payment(self.order, "cs_expired", status=Payment.Status.EXPIRED)
+
+        marked = mark_refunded([still_open.pk, expired.pk, self.refunded.pk])
+
+        self.assertEqual(marked, [])
+        self.assertEqual(
+            dict(Payment.objects.filter(order=self.order).values_list("session_id", "refunded_at")),
+            {"cs_open": None, "cs_expired": None, "cs_refunded": self.refunded_at},
+        )
+        self.assertEqual(self.statuses(), {"cs_open": "open", "cs_expired": "expired", "cs_refunded": "paid"})
+
+    def test_mark_refunded_twice_changes_nothing_the_second_time(self):
+        paid = make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+        mark_refunded([paid.pk])
+        first = self.payment("cs_paid").refunded_at
+
+        self.assertEqual(mark_refunded([paid.pk]), [])
+
+        self.assertEqual(self.payment("cs_paid").refunded_at, first)
+
+    def test_mark_refunded_returns_the_payments_it_marked_with_their_orders(self):
+        paid = make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+        still_open = make_payment(self.order, "cs_open")
+
+        marked = mark_refunded([paid.pk, still_open.pk, self.refunded.pk])
+
+        self.assertEqual([payment.pk for payment in marked], [paid.pk])
+        with self.assertNumQueries(0):
+            self.assertEqual(marked[0].order.pk, self.order.pk)
+        self.assertIsNotNone(marked[0].refunded_at)
+
+    def test_mark_refunded_stores_the_time_it_is_given(self):
+        paid = make_payment(self.order, "cs_paid", status=Payment.Status.PAID)
+        when = timezone.now() - timedelta(hours=3)
+
+        (marked,) = mark_refunded([paid.pk], now=when)
+
+        self.assertEqual(marked.refunded_at, when)
+        self.assertEqual(self.payment("cs_paid").refunded_at, when)

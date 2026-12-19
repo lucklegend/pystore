@@ -1,6 +1,6 @@
 """The order admin's status edits: only a status staff changed is saved, and only on a page showing the current one,
-a paid order can't go back to pending, cancelling one flags its payment for a refund, leaving cancelled with a
-payment still flagged warns, and a refused status is neither logged nor reported as saved."""
+a paid order can't go back to pending, cancelling one flags its unrefunded payment for a refund, leaving cancelled
+with a payment still flagged warns, and a refused status is neither logged nor reported as saved."""
 from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
@@ -9,6 +9,7 @@ from django.contrib.messages import ERROR, SUCCESS, WARNING
 
 from store.admin import OrderAdmin
 from store.models import Order, Payment
+from store.payments import mark_refunded
 from store.services import cancel_order
 
 from .factories import make_payment
@@ -164,10 +165,23 @@ class StaffCancelTests(OrderStatusTestCase):
             (
                 WARNING,
                 f"Order #{order.pk} has a paid payment, now marked as needing a refund. "
-                "Refund it from PayMongo's dashboard, then untick Needs refund.",
+                "Refund it from PayMongo's dashboard, then mark it refunded in Payments.",
             ),
             self.notices(response),
         )
+
+    def test_cancelling_an_order_whose_paid_payment_was_refunded_flags_nothing(self):
+        order = self.order(Order.Status.PAID)
+        payment = make_payment(order, "cs_1", status=Payment.Status.PAID)
+        mark_refunded([payment.pk])
+
+        response = self.cancel(order)
+
+        self.assert_status(order, Order.Status.CANCELLED)
+        payment.refresh_from_db()
+        self.assertFalse(payment.needs_refund)
+        self.assertIsNotNone(payment.refunded_at)
+        self.assertNotIn(WARNING, [level for level, _ in self.notices(response)])
 
     def test_a_payment_already_flagged_stays_flagged_without_a_second_warning(self):
         order = self.order(Order.Status.PAID)

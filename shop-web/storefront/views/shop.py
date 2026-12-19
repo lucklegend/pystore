@@ -57,7 +57,9 @@ def https_checkout_url(started: object) -> str | None:
 
 
 def holds_paid_payment(order: dict) -> bool:
-    return (order["payment"] or {}).get("status") == "paid"
+    """A paid payment whose money hasn't gone back to the shopper."""
+    payment = order["payment"] or {}
+    return payment.get("status") == "paid" and not payment.get("refunded_at")
 
 
 def payment_state(order: dict, shop_user: dict, now: datetime) -> dict:
@@ -360,6 +362,8 @@ def payment_return_message(order: dict, left_the_page: bool) -> tuple[int, str]:
     if order["status"] in ("paid", "shipped"):
         return messages.SUCCESS, f"Thanks! Order #{order_id} is paid."
     if order["status"] == "cancelled":
+        if (order["payment"] or {}).get("refunded_at"):
+            return messages.INFO, f"Order #{order_id} was cancelled, and your payment has been refunded."
         if holds_paid_payment(order):
             return messages.WARNING, f"Order #{order_id} was cancelled, and we'll refund your payment."
         return messages.INFO, f"Order #{order_id} was cancelled, so there's nothing to pay."
