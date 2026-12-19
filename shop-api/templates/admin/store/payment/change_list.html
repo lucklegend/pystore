@@ -6,6 +6,8 @@
 <style>
   .payment-totals-scroll { overflow-x: auto; }
   .payment-totals td { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* The admin removes the padding of headings in #changelist. This lines them up with the cells below. */
+  #changelist .payment-totals thead th { padding: 5px 8px; }
   .payment-totals thead th:not(:first-child) { text-align: end; }
   .payment-totals tbody th { white-space: nowrap; }
   .payment-totals .visually-hidden {
