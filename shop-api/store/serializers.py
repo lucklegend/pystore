@@ -95,7 +95,24 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class PaymentSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
-        fields = ["status", "method", "paid_at"]
+        fields = ["status", "method", "paid_at", "provider_payment_id", "refunded_at"]
+
+
+def payment_rank(payment: Payment, order: Order) -> int:
+    """Which payment the order shows: the lowest rank wins.
+
+    0 paid and unrefunded, the one that paid the order (after a double press, over a flagged second payment);
+    1 paid, unrefunded and flagged for a refund; 2 an open session, only while the order is pending, so a
+    new session beats a refunded payment there but a cancelled order still reports its refund; 3 paid and
+    refunded; 4 anything else.
+    """
+    if payment.status == Payment.Status.PAID:
+        if payment.refunded_at is not None:
+            return 3
+        return 1 if payment.needs_refund else 0
+    if payment.status == Payment.Status.OPEN and order.status == Order.Status.PENDING:
+        return 2
+    return 4
 
 
 class OrderSerializer(serializers.ModelSerializer):
@@ -129,12 +146,10 @@ class OrderSerializer(serializers.ModelSerializer):
         return settings.SHOP_CURRENCY
 
     def get_payment(self, order: Order) -> dict | None:
-        # The paid payment when there is one, since after a double press a newer losing session is
-        # recorded expired; else the newest. all() so the prefetched payments serve it without a query.
-        payments = list(order.payments.all())
-        shown = next((p for p in payments if p.status == Payment.Status.PAID), None)
-        if shown is None and payments:
-            shown = payments[0]
+        # The payment that matters most to the shopper, ranked by payment_rank; min() keeps the first of
+        # a tie, and the payments come newest first, so a tie goes to the newest. all() so the
+        # prefetched payments serve it without a query.
+        shown = min(order.payments.all(), key=lambda payment: payment_rank(payment, order), default=None)
         return PaymentSummarySerializer(shown).data if shown is not None else None
 
 

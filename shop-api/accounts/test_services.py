@@ -214,6 +214,30 @@ class LoginSessionSignalTests(TestCase):
 
         self.assertEqual(self.client.session[SESSION_EPOCH_KEY], 1)
 
+    def test_signing_in_over_another_users_session_records_the_new_session(self):
+        """Django flushes the first user's session, so the new one has no key yet when the signal is sent."""
+        first, second = make_user(is_staff=True), make_user(is_staff=True)
+        self.client.force_login(first)
+        first_key = self.client.session.session_key
+
+        response = self.client.post("/admin/login/", {"username": second.username, "password": USER_PASSWORD})
+
+        self.assertEqual(response.status_code, 302)
+        session = self.client.session
+        self.assertNotEqual(session.session_key, first_key)
+        self.assertEqual(session["_auth_user_id"], str(second.pk))
+        self.assertEqual(LoginSession.objects.get(user=second).session_key, session.session_key)
+
+    def test_signing_out_everywhere_ends_a_session_that_replaced_another_users(self):
+        first, second = make_user(is_staff=True), make_user(is_staff=True)
+        self.client.force_login(first)
+        self.client.post("/admin/login/", {"username": second.username, "password": USER_PASSWORD})
+        second_key = self.client.session.session_key
+
+        sign_out_everywhere(second)
+
+        self.assertFalse(Session.objects.filter(session_key=second_key).exists())
+
 
 class ModeratorsSyncTests(TestCase):
     def setUp(self):

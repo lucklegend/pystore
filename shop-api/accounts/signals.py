@@ -18,6 +18,9 @@ MODERATORS_RENAME_MESSAGE = (
 def record_login_session(sender, request: HttpRequest, user: AbstractUser, **kwargs) -> None:
     """Remember the session a user signed in with, so sign_out_everywhere can end it."""
     request.session[SESSION_EPOCH_KEY] = sign_out_epoch(user)
+    # Signing in over another user's session flushes it, which leaves the new one without a key until it is saved.
+    if request.session.session_key is None:
+        request.session.save()
     # Signing in again inside the same session keeps its key, so the row may already exist.
     LoginSession.objects.update_or_create(session_key=request.session.session_key, defaults={"user": user})
 

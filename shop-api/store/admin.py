@@ -13,8 +13,12 @@ from django.utils.html import format_html_join
 from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
+# Registers PaymentAdmin. Django's autodiscovery imports only this module.
+from . import payment_admin  # noqa: F401
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
 from .payments import holds_paid_payment
+from .refund_action import is_payments_staff
+from .services import StockShort, move_stock
 
 SHIPPING_FIELDS = [
     "shipping_label",
@@ -51,7 +55,9 @@ class OrderItemInline(admin.TabularInline):
 
 
 class PaymentInlineForm(forms.ModelForm):
-    """Lets staff clear needs_refund once they have refunded the payment, and never set it.
+    """Lets staff clear needs_refund when no refund is due, and never set it.
+
+    A refund made in PayMongo's dashboard is recorded from Payments instead, which clears the flag as well.
 
     Decided from the value the page was rendered with, which the page posts back beside the box, so a
     flag that a late payment set while the page was open is never cleared by a Save that didn't show it.
@@ -97,8 +103,8 @@ class PaymentInlineForm(forms.ModelForm):
 class PaymentInline(admin.TabularInline):
     """The order's checkout sessions, as the provider reported them.
 
-    Changed only by store.payments, except that staff clear needs_refund once they have refunded the
-    payment in PayMongo's dashboard.
+    Changed only by store.payments, except that staff clear needs_refund when no refund is due. Every staff
+    user sees it and may do that, as on the Payments list.
     """
 
     model = Payment
@@ -114,6 +120,7 @@ class PaymentInline(admin.TabularInline):
         "currency",
         "provider_payment_id",
         "needs_refund",
+        "refunded_at",
         "created_at",
         "paid_at",
     ]
@@ -122,11 +129,18 @@ class PaymentInline(admin.TabularInline):
     def has_add_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
         return False
 
+    def has_view_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
+        return is_payments_staff(request.user)
+
+    def has_change_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
+        return is_payments_staff(request.user)
+
 
 class NeedsRefundFilter(admin.SimpleListFilter):
     """Orders holding money that came in after they stopped being pending, or that staff cancelled once paid.
 
-    Refund these from PayMongo's dashboard.
+    Refund these from PayMongo's dashboard, then mark the payment refunded in Payments, which clears the flag.
+    Unticking Needs refund on the order instead says that no refund is due.
     """
 
     title = _("needs refund")
@@ -161,6 +175,10 @@ def refused_status_orders(request: HttpRequest) -> set[int]:
     return getattr(request, "refused_status_orders", set())
 
 
+# Pending puts an order back on sale to its shopper and the expiry job, which neither a cancelled nor a shipped one is.
+NEVER_BACK_TO_PENDING = frozenset({Order.Status.CANCELLED, Order.Status.SHIPPED})
+
+
 class OrderStatusForm(forms.ModelForm):
     """The order's change form, and each changelist row's. It writes the status only if staff changed it.
 
@@ -182,6 +200,10 @@ class OrderStatusForm(forms.ModelForm):
         if "status" not in self.changed_data:
             return self.instance.status
         status = self.cleaned_data["status"]
+        if status == Order.Status.PENDING and self.instance.status in NEVER_BACK_TO_PENDING:
+            raise forms.ValidationError(
+                f"A {self.instance.get_status_display().lower()} order can't go back to pending."
+            )
         # Pending hands the order to the expiry job and to Pay now again, with the money already taken.
         # An order marked paid by hand, with no payment, can still go back.
         if status == Order.Status.PENDING and holds_paid_payment(self.instance.pk):
@@ -212,9 +234,9 @@ class OrderAdmin(admin.ModelAdmin):
 
         A payment can land after the form was validated: on the changelist, every row is validated before the
         transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
-        if the order's status moved since the page was rendered, and pending is still refused for an order with
-        a paid payment. Cancelling flags the order's paid payments for a refund, and leaving cancelled with a
-        payment still flagged warns staff.
+        if the order's status moved since the page was rendered, and pending is still refused for an order that is
+        cancelled, shipped or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund,
+        and leaving cancelled with a payment still flagged warns staff. The order's stock moves with its status.
         """
         if not change:
             super().save_model(request, obj, form, change)
@@ -223,6 +245,8 @@ class OrderAdmin(admin.ModelAdmin):
         rendered = form.data.get(form.add_initial_prefix("status"))
         with transaction.atomic():
             current = Order.objects.select_for_update().get(pk=obj.pk)
+            # Saving writes every field, and this one may have changed since the order was loaded.
+            obj.stock_state = current.stock_state
             if "status" not in form.changed_data:
                 obj.status = current.status
             elif rendered is not None and rendered != current.status:
@@ -234,6 +258,13 @@ class OrderAdmin(admin.ModelAdmin):
                     f"Order #{obj.pk} changed while you were editing it, so its status wasn't saved. "
                     "Reload the page and try again.",
                 )
+            elif obj.status == Order.Status.PENDING and current.status in NEVER_BACK_TO_PENDING:
+                self.refuse_status(
+                    request,
+                    obj,
+                    current,
+                    f"Order #{obj.pk} is {current.get_status_display().lower()}, so it can't go back to pending.",
+                )
             elif obj.status == Order.Status.PENDING and holds_paid_payment(obj.pk):
                 self.refuse_status(
                     request,
@@ -242,17 +273,19 @@ class OrderAdmin(admin.ModelAdmin):
                     f"Order #{obj.pk} has a paid payment, so its status was left as {current.get_status_display()}.",
                 )
             elif obj.status == Order.Status.CANCELLED and current.status != Order.Status.CANCELLED:
-                # Only on a real cancel. A paid, unflagged payment on a cancelled order is one staff have refunded.
+                # Only on a real cancel. A payment marked refunded in Payments has had its money returned already.
                 flagged = Payment.objects.filter(
-                    order_id=obj.pk, status=Payment.Status.PAID, needs_refund=False
+                    order_id=obj.pk, status=Payment.Status.PAID, needs_refund=False, refunded_at__isnull=True
                 ).update(needs_refund=True)
                 if flagged:
                     self.message_user(
                         request,
                         f"Order #{obj.pk} has a paid payment, now marked as needing a refund. "
-                        "Refund it from PayMongo's dashboard, then untick Needs refund.",
+                        "Refund it from PayMongo's dashboard, then mark it refunded in Payments.",
                         messages.WARNING,
                     )
+            if obj.status != current.status:
+                self.move_stock_with_status(request, obj, current)
             if (
                 current.status == Order.Status.CANCELLED
                 and obj.status != Order.Status.CANCELLED
@@ -265,6 +298,27 @@ class OrderAdmin(admin.ModelAdmin):
                     messages.WARNING,
                 )
             super().save_model(request, obj, form, change)
+
+    def move_stock_with_status(self, request: HttpRequest, order: Order, current: Order) -> None:
+        """Return or take the stock the order's new status calls for, or refuse the status if there isn't enough."""
+        try:
+            move_stock(order, order.status)
+        except StockShort as error:
+            self.refuse_status(
+                request,
+                order,
+                current,
+                f"Order #{order.pk} was left as {current.get_status_display()}, because its stock was returned and "
+                f"there isn't enough now. {' '.join(error.short)}",
+            )
+            return
+        if order.status == Order.Status.CANCELLED and order.stock_state == Order.StockState.SHIPPED:
+            self.message_user(
+                request,
+                f"Order #{order.pk} was shipped, so its stock wasn't returned. "
+                "If the goods are back, add them to the stock in Products.",
+                messages.WARNING,
+            )
 
     def refuse_status(self, request: HttpRequest, order: Order, current: Order, reason: str) -> None:
         """Keep the order's status as it is in the database, and tell staff why.

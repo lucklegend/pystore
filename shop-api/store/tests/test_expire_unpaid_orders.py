@@ -225,6 +225,20 @@ class ExpireUnpaidOrdersTests(TestCase):
         self.assertTrue(outcome.startswith("error"), outcome)
         self.assertNotIn("left as it is", outcome)
 
+    def test_a_pending_order_whose_only_paid_payment_was_refunded_is_cancelled(self):
+        order = self.overdue(quantity=2)
+        make_payment(order, "cs_1", status=Payment.Status.PAID, refunded_at=timezone.now())
+
+        output = self.run_job(FakeGateway())
+
+        order.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertIn(f"Order #{order.pk}", output)
+        self.assertIn(": cancelled", output)
+        self.assertNotIn("error", output)
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(self.product.stock, 7)
+
     def test_a_second_payment_on_a_pending_order_holding_a_paid_payment_is_flagged_and_the_order_left_pending(self):
         order = self.overdue(quantity=2)
         first = make_payment(order, "cs_1", status=Payment.Status.PAID)
