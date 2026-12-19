@@ -34,18 +34,26 @@ older checks. The review's probe showed such a page can set a shopper-cancelled 
 was already returned, which is this ticket's bug. Once pre-0011 pages have expired (Django's default session age is two
 weeks), consider refusing a save that posts no rendered status.
 
-## Partly fixed in 0010 (2026-12-19)
+## Fixed in 0010 (2026-12-19)
 
 0010's code review (CR-1) found that recording a refund made this bug easier to reach: a refunded payment no longer counts
 as paid, so it stopped blocking the move back to `pending`. The user chose to refuse Cancelled → Pending in the admin,
 for every cancelled order, refunded or not. That closes the steps under "The bug", and the stale page described above.
 
-Still open:
+The third review of PR #13 found the ways around that refusal, and the user asked for them to be fixed there:
 
-- **Two steps get around it.** Staff can set a cancelled order to Paid, and then to Pending when no unrefunded payment is
-  on it. A later cancel still returns the stock a second time.
-- **The same goes for a shipped order.** Shipped → Pending is refused too (0010's CR-4), but Shipped → Paid → Pending is
-  not. A later cancel then returns stock that has already left.
-- **Cancelled → Paid or Shipped doesn't take the stock back,** so the stock is overstated by that order once it ships.
-- Nothing records whether an order's stock has been returned. A cancel by staff in the admin doesn't return it, and a
-  cancel by the shopper or the expiry job does. A full fix probably needs that recorded on the order.
+- Each order records whether its stock is held, returned or shipped (`Order.stock_state`, migration
+  `0006_order_stock_state`). `services.move_stock` moves stock on every status change, in the admin, the shopper's cancel
+  and the expiry job. So stock is returned once at most, and never after shipping.
+- A cancel by staff in the admin now returns the stock. Before, it didn't.
+- Setting a cancelled order to Paid or Shipped takes the stock again, and is refused if there isn't enough.
+- An order that was shipped by mistake and then cancelled doesn't get its stock back by itself. The admin warns staff to
+  add it by hand.
+
+Decisions the diff doesn't explain:
+
+- Existing cancelled orders are recorded as returned, though staff cancels before this didn't return stock. Nothing tells
+  the two apart, and this choice can't return stock twice. Past stock counts are not corrected.
+- Cancelled or Shipped → Pending stays refused, as the user chose, though the stock would now be right either way.
+
+Not covered: deleting an item from an order in the admin doesn't return its stock. That is older than this ticket.

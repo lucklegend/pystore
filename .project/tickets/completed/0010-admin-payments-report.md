@@ -118,3 +118,16 @@ A second review of PR #13 had two findings. Both were reproduced and fixed. The 
   can't undo an order marked Shipped by mistake that way.
 
 shop-api 798 OK, shop-web 395 OK after the fixes.
+
+### Code-review correction round 3 (2026-12-19)
+
+A third review of PR #13 had two findings with one cause: nothing recorded where an order's stock was. Fixed together, and
+0013 with them. The fix was not re-reviewed.
+
+- CR-5: Cancelled or Shipped → Paid → Pending got around the refusals, and a cancel then returned stock wrongly.
+- CR-6: a cancel by staff in the admin never returned stock, and the refund action tells staff to cancel.
+- `Order.stock_state` (held, returned, shipped; migration `0006_order_stock_state`) now records it, and
+  `services.move_stock` is the only code that moves stock for a status change. `test_order_stock.py` runs every
+  three-step sequence of staff status changes.
+
+shop-api 808 OK, shop-web 395 OK after the fix.
