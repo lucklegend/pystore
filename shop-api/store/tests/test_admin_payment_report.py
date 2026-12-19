@@ -10,6 +10,7 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.text import capfirst
 
 from store.models import Order, Payment
 
@@ -72,7 +73,8 @@ class ColumnTests(PaymentListTestCase):
         model_admin = admin.site.get_model_admin(Payment)
 
         self.assertEqual(
-            [str(label_for_field(name, Payment, model_admin)) for name in model_admin.list_display],
+            # The admin's list template capitalises each heading, as here.
+            [capfirst(label_for_field(name, Payment, model_admin)) for name in model_admin.list_display],
             [
                 "Started",
                 "Order",
@@ -319,6 +321,35 @@ class AccessTests(PaymentListTestCase):
 
                 self.assertEqual(response.status_code, 302)
                 self.assertTrue(response["Location"].startswith("/admin/login/"))
+
+    def test_the_address_bar_filters_only_by_what_the_list_offers(self):
+        """Any other lookup would let staff guess an open session's hidden checkout_url a character at a time, or
+        run a regular expression of their own on the server."""
+        payment = make_payment(self.order(), "cs_open")
+
+        for lookup in (
+            "checkout_url__startswith=https",
+            "checkout_url__regex=^https",
+            f"id={payment.pk}&checkout_url__contains=checkout",
+            "session_id__regex=^cs",
+            "status__regex=^o",
+            "order__user__password__startswith=a",
+        ):
+            for client in (self.client, self.staff_client):
+                with self.subTest(lookup, superuser=client is self.client):
+                    self.assertEqual(client.get(f"{LIST}?{lookup}").status_code, 400)
+
+    def test_every_filter_and_drill_down_link_on_the_list_opens(self):
+        self.paid("cs_alpha")
+        self.paid("cs_beta", paid_at=timezone.now() - timedelta(days=400))
+        page = self.page()
+        cl = page.context["cl"]
+        links = [choice["query_string"] for spec in cl.filter_specs for choice in spec.choices(cl)]
+        self.assertGreater(len(links), len(cl.filter_specs))
+
+        for link in (*links, "?paid_at__year=2026", "?paid_at__year=2026&paid_at__month=12&paid_at__day=1", "?e=1"):
+            with self.subTest(link):
+                self.assertEqual(self.staff_client.get(LIST + link).status_code, 200)
 
     def test_nobody_can_add_or_delete_a_payment(self):
         payment = self.paid("cs_alpha")

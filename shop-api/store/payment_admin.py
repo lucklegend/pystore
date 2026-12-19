@@ -27,6 +27,23 @@ from .refund_action import is_payments_staff, mark_refunded_action
 # A whole search term such as "12" or "#12" names an order. Eighteen digits keep it inside a 64-bit integer.
 ORDER_NUMBER = re.compile(r"#?(\d{1,18})")
 
+# The query parameters the list's own filters and date drill-down send.
+LIST_LOOKUPS = frozenset(
+    {
+        "status__exact",
+        "method__exact",
+        "mode__exact",
+        "paid_at__gte",
+        "paid_at__lt",
+        "paid_at__isnull",
+        "paid_at__year",
+        "paid_at__month",
+        "paid_at__day",
+        "refund",
+        "order_state",
+    }
+)
+
 
 def admin_datetime(value: datetime) -> str:
     """The time as the admin shows its own date-time columns, in the site's time zone."""
@@ -129,6 +146,11 @@ class PaymentAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request: HttpRequest, obj: Payment | None = None) -> bool:
         return False
+
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        # Django allows any lookup on the model's own fields. Every staff user reaches this list, and could then guess
+        # the checkout_url kept off the page (checkout_url__startswith), or tie up the server with a costly __regex.
+        return lookup in LIST_LOOKUPS
 
     def get_model_perms(self, request: HttpRequest) -> dict[str, bool]:
         # The index and sidebar link to the list as "View", since no payment can be changed.
