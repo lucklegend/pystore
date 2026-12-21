@@ -4,7 +4,8 @@
   Links the shop's Material look after Django's own sheets. It extends its own name, so Django's template is the
   parent and nothing of it is copied. It is admin/base.html, not base_site.html, because the merge-tags page extends
   admin/base.html directly. The `responsive` block is the last stylesheet Django links, so these win over it without
-  !important. The order is the order of the files in static/shop_admin/css/. Re-check against Django's copy after an upgrade.
+  !important. The order is the order of the files in static/shop_admin/css/, where a sheet split from another sits right
+  after it. Re-check against Django's copy after an upgrade.
 {% endcomment %}
 {% block responsive %}
 {{ block.super }}
@@ -17,9 +18,11 @@
 <link rel="stylesheet" href="{% static 'shop_admin/css/dashboard.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/login.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/change-list.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/pagination.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/payment-totals.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/change-form.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/widgets.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/selector-and-files.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/autocomplete.css' %}">
 <link rel="stylesheet" href="{% static 'shop_admin/css/confirmations.css' %}">
 {% endblock %}

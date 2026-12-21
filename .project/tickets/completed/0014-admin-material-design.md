@@ -51,3 +51,33 @@ mean rebuilding the admin as a React app. The same look can be had in other ways
 
 0010 changes the same Payments templates and is still open as PR #13. Start this from `main` once that is merged, on its
 own branch.
+
+## Delivered (2026-12-21)
+
+The admin at `/admin/` has a Material Design look in the storefront's green, light, dark and auto, renamed "Offsure Shop
+admin". No theme package, no React, nothing from an outside host. `/cms/` is unchanged.
+
+- **Sheets:** `shop-api/static/shop_admin/css/`, 16 files linked from `templates/admin/base.html` in a fixed order
+  (tokens and typography first; `pagination.css` after `change-list.css`, `selector-and-files.css` after `widgets.css`).
+  Roboto and 40 Material Symbols are vendored in `static/shop_admin/fonts/` and `icons/` with their licences.
+- **Settings:** `config/settings.py` serves `static/` and uses hashed (manifest) static storage. `collectstatic` must run
+  on every release, or `/admin/` and `/cms/` answer 500 (README, "Deploying").
+- **Tests:** `config/test_admin_theme.py`, `config/test_settings.py`, `config/test_admin_theme_pages.py`. Suite 842 passing.
+- **Browser check (S12):** two rounds in Edge, light/dark/auto, 1440/1024/768/360, keyboard, forced colours, reduced
+  motion, RTL. Round 1 found six defects; all fixed in round 2. Evidence in `.agent-work/0014-admin-material-design/`.
+
+Decisions the diff doesn't explain:
+
+- Edge doesn't scroll a partly visible control into view on focus. So list tables make the focused link, button or
+  checkbox a scroll-snap point for 0.2s (`change-list.css`), and tabular inlines freeze the Delete column at the card's end
+  and the "Add another" link at its start (`change-form.css`). User approved the phone look: "Unit price" sits under the
+  frozen Delete column until scrolled.
+- Known limit: scroll an inline table sideways by hand, then Tab in, and its first link is cut. Only freezing the first
+  column as well would fix it.
+- Date and clock popovers stay inside the window with anchor positioning and `position-try-fallbacks` (>=768px, behind
+  `@supports`). In RTL they open at the link over their own field (user approved); the 180px/110px margins mirror
+  Django's `DateTimeShortcuts.js` and need re-checking on a Django upgrade. In LTR at 768-920px with the drawer open they
+  also cover their own link and field; the user hadn't confirmed that case when this closed.
+- Not fixed: in RTL at <=1024px, Django's `responsive_rtl.css` padding on the inline "Add another" link beats ours.
+- Only Edge was tested. Firefox, Safari, a real phone and a screen reader were not.
+- Code review and security review have not run.

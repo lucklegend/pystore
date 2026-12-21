@@ -334,6 +334,7 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
 
 /* The user links become icons, drawn in icons.css. Their words stay for screen readers. */
 @media (max-width: 767px) {
+  #toggle-nav-sidebar { display: none; }  /* Django hides it with the drawer; the app bar's `display: flex` above undoes that */
   #header {
     gap: 4px;
     padding-inline-end: 8px;

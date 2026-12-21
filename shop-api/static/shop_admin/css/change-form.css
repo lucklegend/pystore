@@ -235,8 +235,17 @@ form .aligned div.radiolist input { margin: 0; }
   letter-spacing: var(--md-sys-typescale-label-medium-tracking);
   text-overflow: ellipsis;
   white-space: nowrap;
+  z-index: 1;  /* over the top of the frozen Delete cell below */
 }
 .tabular .form-row { --shop-field-height: 40px; }
+/* Delete stays at the card's end while the other columns scroll under it. Ticking it then never scrolls the table, so the
+   next row's first column is still whole when Tab reaches it: Edge and Chrome won't scroll back to a control that shows
+   32px or more. An inline that can't delete leaves the column empty, and it scrolls with the rest. */
+.inline-group .tabular :is(thead th:last-child, td.delete):not(:empty) {
+  position: sticky;
+  inset-inline-end: 0;
+  background: var(--shop-surface-card);
+}
 
 /* Stacked: a heading per row, then its fields. The long selectors tie with responsive.css, which boxes each row. */
 .inline-group[data-inline-type="stacked"] .inline-related {
@@ -302,6 +311,11 @@ form .aligned div.radiolist input { margin: 0; }
   transition:
     background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
     border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+}
+/* The tabular one stays at the start of the card while the columns scroll, and leaves its focus ring's 5px inside it. */
+.inline-group .tabular tr.add-row td a {
+  position: sticky;
+  inset-inline-start: max(5px, calc(var(--shop-gutter) - 12px));
 }
 .inline-group .add-row a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 .inline-group .add-row a:active {
