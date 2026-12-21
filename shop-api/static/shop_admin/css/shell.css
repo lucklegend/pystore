@@ -178,9 +178,11 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
   width: 24px;
   height: 24px;
   background: currentColor;
-  mask: var(--icon-menu) center / contain no-repeat;
+  /* Both icons are layers from the first paint, so both are loaded; the state only changes which one has a size.
+     Changing the image instead left the button blank for a few frames while the other one loaded. */
+  mask: var(--icon-menu) center / contain no-repeat, var(--icon-menu-open) center / 0 0 no-repeat;
 }
-.shifted #toggle-nav-sidebar::before { mask-image: var(--icon-menu-open); }
+.shifted #toggle-nav-sidebar::before { mask-size: 0 0, contain; }
 [dir="rtl"] #toggle-nav-sidebar::before { transform: scaleX(-1); }
 
 #nav-sidebar, [dir="rtl"] #nav-sidebar {
