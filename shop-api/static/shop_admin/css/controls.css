@@ -23,8 +23,9 @@ textarea, select {
   font: var(--md-sys-typescale-body-large);
   letter-spacing: var(--md-sys-typescale-body-large-tracking);
 
-  /* responsive.css pads fields in a form row at 1024px and below, and this has to outrank it. */
-  .form-row & { padding: 0 16px; }
+  /* responsive.css pads fields in a form row at 1024px and below, and this has to outrank it. Not text areas: their own
+     padding below outranks it already. `:where()` adds no weight, so the dropdown rules below still win over this one. */
+  .form-row &:where(:not(textarea)) { padding: 0 16px; }
 
   &::placeholder {
     color: var(--md-sys-color-on-surface-variant);
@@ -188,6 +189,30 @@ label {
   --_fg: var(--md-sys-color-error);
 }
 
+/* Text and icon buttons: no fill until hovered, and pressed like the others. Their own sheets give their size, colour and
+   gap. One smaller than a button sets --shop-button-height and --shop-button-corner, half of it, together. */
+#user-tools a:is(:link, :visited), #logout-form button, .theme-toggle, #toggle-nav-sidebar,
+#nav-sidebar .module a.addlink, a.inline-deletelink, table thead th.sorted .sortoptions a, .dashboard #content-main td a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--shop-button-height);
+  border: 0;
+  border-radius: var(--shop-button-corner);
+  background: none;
+  text-decoration: none;
+  transition:
+    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+
+  &:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  &:active {
+    border-radius: var(--md-sys-shape-corner-small);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+}
+
 /* Object tools: beside the page title, or under it on phones */
 .object-tools {
   display: flex;
@@ -199,7 +224,8 @@ label {
 }
 /* The list is empty when there is nothing the user may add. */
 .object-tools:not(:has(li)) { display: none; }
-.object-tools li, .object-tools li + li {
+/* `[dir]` is always there: it outranks responsive_rtl.css's 15px between them. */
+[dir] .object-tools li, [dir] .object-tools li + li {
   height: auto;
   margin: 0;
   padding: 0;

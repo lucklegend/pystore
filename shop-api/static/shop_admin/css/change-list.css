@@ -263,18 +263,37 @@
 #changelist-form .results {
   box-sizing: border-box;
   padding-inline-end: 1px;  /* the table's width has a fraction of a pixel, which right to left can't scroll to */
+  container-type: inline-size;  /* 100cqi below: the table's visible width, less that 1px */
   scroll-padding-inline: 8px;
-  scroll-snap-type: x mandatory;  /* has snap areas only for a moment, when a control in it gets keyboard focus */
+  scroll-snap-type: x mandatory;  /* has a snap area only for a moment, when a control in it gets keyboard focus */
   scrollbar-width: thin;
 }
-/* The browser doesn't scroll a partly hidden control into view on focus, so its ring was cut at the card's edge. A control
-   that gets keyboard focus gives two snap positions for a moment, its cell at the start and itself at the end, and the table
-   snaps to the nearer one. Only for a moment, so the arrow keys and a swipe still scroll the table after it.
-   Only links, buttons and checkboxes: a click gives fields and dropdowns :focus-visible too, and would move the table. */
-#result_list :is(th, td):has(:is(a, button, input[type=checkbox]):focus-visible) { animation: shop-snap-start 0.2s; }
-#result_list :is(a, button, input[type=checkbox]):focus-visible { animation: shop-snap-end 0.2s; }
-@keyframes shop-snap-start { from, to { scroll-snap-align: start; } }
-@keyframes shop-snap-end { from, to { scroll-snap-align: end; } }
+/* The browser doesn't scroll a partly hidden control into view on focus, so its ring was cut at the card's edge.
+   A control that gets keyboard focus gives, for a moment, one snap area: it reaches out from the control on both sides
+   by the table's visible width, less the control, its ring and the scroll padding. Wherever the whole ring is in view,
+   that area covers the view, and the browser takes any such position as snapped, so the table stays put. Only a ring
+   that is partly out of view moves the table, just far enough to show it. The `::after` box is the start-side half,
+   so it never makes the table wider; `scroll-margin` adds the end-side half.
+   Only for a moment, so the arrow keys and a swipe still scroll the table after it. Only links, buttons and
+   checkboxes: a click gives fields and dropdowns :focus-visible too, and would move the table. */
+#result_list :is(a, button, input[type=checkbox]):focus-visible {
+  --_ring: 5px;  /* how far the ring reaches out of the control's padding box, which the ::after box is placed in */
+  --_reach: calc(100cqi + 1px - 8px - var(--_ring));
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: calc(100% - var(--_reach)) 100%;
+    scroll-margin-inline-end: var(--_reach);
+    pointer-events: none;
+    animation: shop-snap 0.2s;
+  }
+}
+#result_list thead .text a:focus-visible { --_ring: 0px; }  /* its ring is drawn inside */
+#result_list input[type=checkbox]:focus-visible { --_ring: 7px; }  /* and its 2px border */
+@keyframes shop-snap { from, to { scroll-snap-align: start; } }
 #result_list tbody th { padding: 12px; }
 #changelist table thead th.action-checkbox-column, #changelist table tbody td.action-checkbox {
   width: 0;  /* no wider than the checkbox */

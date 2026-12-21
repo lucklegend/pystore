@@ -127,11 +127,11 @@ p.datetime > br { display: none; }
 .datetimeshortcuts .date-icon { --_icon: var(--icon-calendar); }
 .datetimeshortcuts .clock-icon { --_icon: var(--icon-clock); }
 
-/* Popovers. Their z-index is above the app bar's 30 and the skip link's 40. */
+/* Popovers. Their z-index is above the app bar's 30 and the skip link's 40. They keep Django's width unless something
+   keeps them in the window: the middle of a phone, or anchor positioning below. */
 .calendarbox, .clockbox {
   z-index: 50;
   box-sizing: border-box;
-  width: 304px;
   margin: 0;
   padding: 8px;
   border: 1px solid transparent;  /* High contrast drops the shadow and shows this edge. */
@@ -140,7 +140,6 @@ p.datetime > br { display: none; }
   box-shadow: var(--md-sys-elevation-level2);
   color: var(--md-sys-color-on-surface);
 }
-.clockbox { width: 160px; }
 .calendar caption, .clockbox h2 {
   padding: 10px 40px;
   background: none;
@@ -161,12 +160,14 @@ p.datetime > br { display: none; }
   background: none;
 }
 
-/* Django sets `left` and `top` from the link, and nothing keeps the box in the window. Spanning the page makes the box
+/* Django sets `left` and `top` from the link, and nothing keeps the box in the window. Its own field is always in the
+   window, so the box opens over it: in LTR Django's `left` is 17px after the link, and `translate` brings the box's
+   right edge back to the link's; in RTL `left` is 180px (a clock 110px) before the link, a guess at its own box's
+   width, and the margin starts the box at the link.
+   Where anchor positioning works the box is wider and goes back to Django's place in LTR. Spanning the page makes it
    anchor-positioned, so where it would pass `right: 16px` it moves to `--shop-popover-end`, 16px from the window's
    right edge. A box near the page's end lengthens the page, so `bottom` lets it pass the end: otherwise neither place
-   fits and the box stays where it runs off.
-   In RTL Django sets `left` 180px (a clock 110px) before the link, a guess at its own box's width that runs off the
-   left. Only the right edge can be tested, so the margin opens the box from the link, as in LTR. */
+   fits and the box stays where it runs off. Only the right edge can be tested, so RTL keeps its margin. */
 @position-try --shop-popover-end {
   right: 16px;
   left: auto;
@@ -174,6 +175,9 @@ p.datetime > br { display: none; }
   justify-self: right;
 }
 @media (min-width: 768px) {
+  .calendarbox, .clockbox { translate: calc(var(--shop-button-height) - 17px - 100%); }
+  [dir="rtl"] .calendarbox { translate: none; margin-left: 180px; }
+  [dir="rtl"] .clockbox { translate: none; margin-left: 110px; }
   @supports (position-area: center) {
     #container { anchor-name: --shop-page; }
     .calendarbox, .clockbox {
@@ -183,10 +187,11 @@ p.datetime > br { display: none; }
       bottom: -100vh;
       justify-self: left;
       align-self: start;
+      translate: none;
       position-try-fallbacks: --shop-popover-end;
     }
-    [dir="rtl"] .calendarbox { margin-left: 180px; }
-    [dir="rtl"] .clockbox { margin-left: 110px; }
+    .calendarbox { width: 304px; }
+    .clockbox { width: 160px; }
   }
 }
 /* On phones they sit in the middle. The shade is a shadow: Django's ::before would cover the box's own background. */
@@ -196,12 +201,16 @@ p.datetime > br { display: none; }
     overflow: auto;
     box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--md-sys-color-scrim) 50%, transparent);
   }
+  .calendarbox { width: 304px; }
+  .clockbox { width: 160px; }
   .calendarbox::before, .clockbox::before { content: none; }
 }
 
+/* Seven 40px days, or seven equal ones in Django's narrower box */
 .calendar table {
-  width: 280px;
+  width: min(280px, 100%);
   margin: 0 auto;
+  table-layout: fixed;
   background: none;
 }
 .calendar th {

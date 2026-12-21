@@ -106,23 +106,12 @@ body { background: var(--shop-surface-page); }
   overflow-wrap: anywhere;
 }
 
-/* Everything pressed in the app bar: user links, theme button, and the drawer's menu button */
+/* Everything pressed in the app bar: user links, theme button, and the drawer's menu button. controls.css draws them as
+   text and icon buttons. */
 #user-tools a:is(:link, :visited), #logout-form button, .theme-toggle, #toggle-nav-sidebar {
-  display: flex;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  height: var(--shop-button-height);
   margin: 0;
-  border: 0;
-  border-radius: var(--shop-button-corner);
-  background: none;
   color: var(--md-sys-color-on-surface-variant);
-  text-decoration: none;
-  transition:
-    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
-    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
 }
 #user-tools a:is(:link, :visited), #logout-form button {
   padding: 0 12px;
@@ -132,14 +121,7 @@ body { background: var(--shop-surface-page); }
   white-space: nowrap;
 }
 .theme-toggle, #toggle-nav-sidebar { width: 40px; }
-:is(#user-tools a, #logout-form button, .theme-toggle, #toggle-nav-sidebar):hover {
-  margin-block: 0;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-:is(#user-tools a, #logout-form button, .theme-toggle, #toggle-nav-sidebar):active {
-  border-radius: var(--md-sys-shape-corner-small);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
+:is(#user-tools a, #logout-form button, .theme-toggle, #toggle-nav-sidebar):hover { margin-block: 0; }
 /* Django's theme icons sit on a square in `color`, which would show on the hover tint. */
 #header .theme-toggle svg {
   fill: var(--md-sys-color-on-surface-variant);
@@ -249,7 +231,8 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
   border-spacing: 0 2px;
 }
 [dir] #nav-sidebar .module caption { padding: 8px 16px 6px; }
-#nav-sidebar .module caption a:is(:link, :visited) {
+/* `[dir]` outranks nav_sidebar.css's bold for the current app. */
+[dir] #nav-sidebar .module caption a:is(:link, :visited) {
   color: var(--md-sys-color-on-surface-variant);
   font: var(--md-sys-typescale-label-medium);
   letter-spacing: var(--md-sys-typescale-label-medium-tracking);
@@ -262,14 +245,14 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
   vertical-align: middle;
 }
 [dir] #nav-sidebar .module th {
-  border-start-start-radius: 20px;
-  border-end-start-radius: 20px;
+  border-start-start-radius: var(--md-sys-shape-corner-full);
+  border-end-start-radius: var(--md-sys-shape-corner-full);
   font: var(--md-sys-typescale-label-large);
   letter-spacing: var(--md-sys-typescale-label-large-tracking);
 }
 [dir] #nav-sidebar .module td {
-  border-start-end-radius: 20px;
-  border-end-end-radius: 20px;
+  border-start-end-radius: var(--md-sys-shape-corner-full);
+  border-end-end-radius: var(--md-sys-shape-corner-full);
   line-height: 0;
 }
 [dir] #nav-sidebar .module td:empty { padding-inline-end: 40px; }  /* no "+": keeps the row's round end */
@@ -283,22 +266,19 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
   gap: 12px;
   padding-block: 10px;
   padding-inline: 16px 8px;
-  border-radius: 20px;
+  border-radius: var(--md-sys-shape-corner-full);
 }
 [dir] #nav-sidebar .module th:not(:has(a)) { padding: 10px 16px; }  /* a model that can only be added to has no link */
 #nav-sidebar .module th a::before {
   width: 20px;
   height: 20px;
 }
-/* "+": the word "Add" stays for screen readers */
+/* "+", an icon button drawn by controls.css: the word "Add" stays for screen readers */
 #nav-sidebar .module a.addlink {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
+  --shop-button-height: 32px;
+  --shop-button-corner: 16px;
+  width: var(--shop-button-height);
   margin-inline: 4px;
-  border-radius: 16px;
   font-size: 0;
   letter-spacing: 0;
 }
@@ -306,12 +286,8 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
   width: 20px;
   height: 20px;
 }
-[dir] #nav-sidebar .module tr:hover :is(th, td), #nav-sidebar .module a.addlink:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-[dir] #nav-sidebar .module tr:active :is(th, td), #nav-sidebar .module a.addlink:active {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
+[dir] #nav-sidebar .module tr:hover :is(th, td) { background: color-mix(in srgb, currentColor 8%, transparent); }
+[dir] #nav-sidebar .module tr:active :is(th, td) { background: color-mix(in srgb, currentColor 12%, transparent); }
 
 #nav-sidebar .current-model { background: none; }
 [dir] #nav-sidebar .module .current-model :is(th, td) {
@@ -336,7 +312,8 @@ body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-star
 
 /* The user links become icons, drawn in icons.css. Their words stay for screen readers. */
 @media (max-width: 767px) {
-  #toggle-nav-sidebar { display: none; }  /* Django hides it with the drawer; the app bar's `display: flex` above undoes that */
+  /* Django hides it with the drawer. controls.css's icon button would show it again, and `[dir]` outranks that. */
+  [dir] #toggle-nav-sidebar { display: none; }
   #header {
     gap: 4px;
     padding-inline-end: 8px;

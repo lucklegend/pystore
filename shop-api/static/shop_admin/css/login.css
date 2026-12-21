@@ -1,6 +1,7 @@
 /* The login page: one card in the middle, with the shop mark at its top and the theme button in its corner. */
 
-.login {
+/* `body` outranks responsive.css's phone padding. The padding keeps a card taller than the window off its edges. */
+body.login {
   display: grid;
   place-items: center;
   box-sizing: border-box;
@@ -9,6 +10,7 @@
   background: var(--shop-surface-page);
 }
 .login #container {
+  box-sizing: border-box;  /* its edge stays inside the 420px, and inside the body's 16px on phones */
   width: 100%;
   max-width: 420px;
   min-height: 0;

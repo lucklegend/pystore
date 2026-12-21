@@ -7,6 +7,7 @@ outside the project in anything we ship, and the sheets surviving the hashed sto
 import re
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
@@ -21,6 +22,8 @@ from store.tests.factories import make_order, make_payment, make_product, make_u
 SHOP_FOLDER = settings.BASE_DIR / "static" / "shop_admin"
 ADMIN_TEMPLATES = settings.BASE_DIR / "templates" / "admin"
 EXTERNAL = re.compile(r"""(?:https?:)?//[\w-]+(?:\.[\w-]+)+""")
+SVG_NS = "http://www.w3.org/2000/svg"
+SAFE_SVG_TAGS = {"svg", "path"}
 TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 
 
@@ -52,7 +55,7 @@ class SiteNameTests(TestCase):
 
         self.assertIn(self.NAME, TITLE.search(html).group(1))
         self.assertIn(self.NAME, html.split('id="site-name"', 1)[1].split("</div>", 1)[0])
-        self.assertIn("Shop admin", TITLE.search(html).group(1))
+        self.assertEqual(TITLE.search(html).group(1).strip(), f"Shop admin | {self.NAME}")
 
     def test_no_page_still_carries_djangos_stock_name(self):
         self.client.force_login(self.admin)
@@ -63,7 +66,7 @@ class SiteNameTests(TestCase):
 
 
 class SheetOrderTests(TestCase):
-    """A sheet split from another must keep following it, and the tokens must come first: later sheets read them."""
+    """The tokens and typography come first, as later sheets read them, and a sheet split from another follows it directly."""
 
     def sheets(self) -> list[str]:
         return linked_sheets(self.client.get("/admin/login/").content.decode())
@@ -74,15 +77,11 @@ class SheetOrderTests(TestCase):
         self.assertEqual(sheets[:2], ["tokens.css", "typography.css"])
         for parent, child in (("change-list.css", "pagination.css"), ("widgets.css", "selector-and-files.css")):
             with self.subTest(parent=parent):
-                self.assertGreater(sheets.index(child), sheets.index(parent))
+                self.assertEqual(sheets.index(child), sheets.index(parent) + 1)
 
-    def test_the_page_specific_sheets_come_after_the_shared_ones(self):
-        sheets = self.sheets()
-        shared = max(sheets.index(name) for name in ("shell.css", "surfaces.css", "controls.css", "icons.css"))
-
-        for name in ("dashboard.css", "login.css", "change-list.css", "change-form.css", "confirmations.css"):
-            with self.subTest(sheet=name):
-                self.assertGreater(sheets.index(name), shared)
+    def test_the_shared_sheets_follow_the_lead_in_and_every_other_sheet_comes_after_them(self):
+        # Pinning the block, not naming page sheets, catches a sheet added or moved anywhere above the shared ones.
+        self.assertEqual(self.sheets()[2:6], ["shell.css", "surfaces.css", "controls.css", "icons.css"])
 
 
 class PagesUnderTheNewBaseTests(TestCase):
@@ -149,12 +148,13 @@ class PagesUnderTheNewBaseTests(TestCase):
 
         self.assertNotIn("delete-confirmation", response.content.decode())
 
-    def test_the_inline_style_and_script_the_theme_was_meant_to_remove_stay_removed(self):
+    def test_no_inline_style_block_or_style_attribute_comes_back_to_the_list_pages(self):
         for url in ("/admin/store/payment/", "/admin/store/order/"):
             with self.subTest(url=url):
                 html = self.client.get(url).content.decode()
                 self.assertNotIn("<style", html)
-                self.assertNotIn('style="', html.split('class="paginator"', 1)[-1].split("</p>", 1)[0])
+                self.assertIn('class="paginator"', html)
+                self.assertNotIn('style="', html.split('class="paginator"', 1)[1].split("</p>", 1)[0])
 
 
 class NothingFromOutsideTests(SimpleTestCase):
@@ -180,10 +180,17 @@ class NothingFromOutsideTests(SimpleTestCase):
         self.assertTrue(icons)
         for path in icons:
             with self.subTest(icon=path.name):
-                svg = path.read_text(encoding="utf-8").replace('xmlns="http://www.w3.org/2000/svg"', "")
-                self.assertNotIn("<script", svg.lower())
-                self.assertNotIn("onload", svg.lower())
-                self.assertEqual(EXTERNAL.findall(svg), [])
+                text = path.read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"(?i)<!(?:doctype|entity)")
+                self.assertNotIn("javascript:", text.lower())
+                self.assertEqual(EXTERNAL.findall(text.replace(f'xmlns="{SVG_NS}"', "")), [])
+                root = ElementTree.fromstring(text)
+                for element in root.iter():
+                    tag = element.tag.removeprefix(f"{{{SVG_NS}}}")
+                    self.assertIn(tag, SAFE_SVG_TAGS)
+                    for attribute in element.attrib:
+                        self.assertFalse(attribute.lower().startswith("on"), attribute)
+                        self.assertNotIn(attribute.rpartition("}")[2], ("href", "src"))
 
     def test_the_fonts_ship_with_their_licence(self):
         self.assertTrue(list((SHOP_FOLDER / "fonts").glob("*.woff2")))

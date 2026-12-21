@@ -51,7 +51,7 @@
 ul.messagelist li::before, .errornote::before, .errorlist li::before,
 table thead th.sorted .sortoptions a::before,
 tr[class*="model-"] th a::before,
-#user-tools strong::before {
+#user-tools strong::before, #user-tools a::before, #logout-form button::before {
   content: "";
   display: inline-block;
   flex: none;
@@ -92,32 +92,17 @@ li.addlink::before { background-color: var(--md-sys-color-primary); }
 li.changelink::before { background-color: var(--md-sys-color-on-surface-variant); }
 li.deletelink::before { background-color: var(--md-sys-color-error); }
 
-/* Removes an inline row that isn't saved yet: an icon button whose word stays for screen readers */
+/* Removes an inline row that isn't saved yet: an icon button, drawn by controls.css, whose word stays for screen readers */
 a.inline-deletelink {
   --_icon: var(--icon-close);
   float: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: var(--shop-button-height);
-  height: var(--shop-button-height);
   margin: 0;
-  border-radius: var(--shop-button-corner);
-  background: none;
   color: var(--md-sys-color-on-surface-variant);
   font-size: 0;
-  text-decoration: none;
   text-indent: 0;
-  transition:
-    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
-    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
 }
 a.inline-deletelink::before { width: 24px; height: 24px; }
-a.inline-deletelink:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-a.inline-deletelink:active {
-  border-radius: var(--md-sys-shape-corner-small);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
 
 /* Messages and errors. surfaces.css positions the boxes and leaves the room at their start. */
 ul.messagelist li::before, .errornote::before {
@@ -160,22 +145,15 @@ img[src*="admin/img/icon-deletelink."] { --_icon: var(--icon-delete); }
 img[src*="admin/img/icon-viewlink."] { --_icon: var(--icon-view); }
 img[src*="admin/img/search."] { --_icon: var(--icon-search); }
 
-/* Sort arrows */
+/* Sort arrows: small icon buttons, drawn by controls.css */
 table thead th.sorted .sortoptions a {
+  --shop-button-height: 24px;
+  --shop-button-corner: 12px;
   top: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: none;
+  width: var(--shop-button-height);
   color: var(--md-sys-color-on-surface);
-  text-decoration: none;
   vertical-align: middle;
 }
-table thead th.sorted .sortoptions a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-table thead th.sorted .sortoptions a:active { background: color-mix(in srgb, currentColor 12%, transparent); }
 table thead th.sorted .sortoptions a.ascending { --_icon: var(--icon-up); }
 table thead th.sorted .sortoptions a.descending { --_icon: var(--icon-down); }
 table thead th.sorted .sortoptions a.sortremove { --_icon: var(--icon-close); }
@@ -211,24 +189,16 @@ tr.model-tag { --_icon: var(--icon-tag); }
 
 /* User links: the account icon, and on phones an icon in place of each link's words */
 #user-tools strong { --_icon: var(--icon-account); }
-#user-tools strong::before {
+#user-tools a { --_icon: var(--icon-open); }
+#user-tools a[href*="password_change"] { --_icon: var(--icon-key); }
+#logout-form button { --_icon: var(--icon-logout); }
+#user-tools strong::before, #user-tools a::before, #logout-form button::before {
   width: 24px;
   height: 24px;
-  background-color: var(--md-sys-color-on-surface-variant);
 }
-@media (max-width: 767px) {
-  #user-tools a { --_icon: var(--icon-open); }
-  #user-tools a[href*="password_change"] { --_icon: var(--icon-key); }
-  #logout-form button { --_icon: var(--icon-logout); }
-  #user-tools a::before, #logout-form button::before {
-    content: "";
-    display: inline-block;
-    flex: none;
-    width: 24px;
-    height: 24px;
-    background: currentColor;
-    mask: var(--_icon) center / contain no-repeat;
-  }
+#user-tools strong::before { background-color: var(--md-sys-color-on-surface-variant); }
+@media (min-width: 768px) {
+  #user-tools a::before, #logout-form button::before { content: none; }
 }
 
 /* These two pictures point forwards, so they turn round in a right-to-left language. */

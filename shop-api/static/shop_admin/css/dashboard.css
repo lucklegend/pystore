@@ -77,27 +77,15 @@
   height: 20px;
 }
 
-/* Add, Change and View */
+/* Add, Change and View: text buttons, drawn by controls.css. Each fills its cell. */
 .dashboard #content-main td a {
   display: flex;
-  align-items: center;
+  justify-content: flex-start;
   gap: 6px;
-  box-sizing: border-box;
-  height: var(--shop-button-height);
   padding: 0 12px;
-  border-radius: var(--shop-button-corner);
   color: var(--md-sys-color-primary);
   font: var(--md-sys-typescale-label-large);
   letter-spacing: var(--md-sys-typescale-label-large-tracking);
-  text-decoration: none;
-  transition:
-    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
-    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
-}
-.dashboard #content-main td a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-.dashboard #content-main td a:active {
-  border-radius: var(--md-sys-shape-corner-small);
-  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 /* Recent actions */

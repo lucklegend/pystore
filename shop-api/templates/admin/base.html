@@ -4,8 +4,11 @@
   Links the shop's Material look after Django's own sheets. It extends its own name, so Django's template is the
   parent and nothing of it is copied. It is admin/base.html, not base_site.html, because the merge-tags page extends
   admin/base.html directly. The `responsive` block is the last stylesheet Django links, so these win over it without
-  !important. The order is the order of the files in static/shop_admin/css/, where a sheet split from another sits right
-  after it. Re-check against Django's copy after an upgrade.
+  !important. The order, which is not the alphabetical order of static/shop_admin/css/: tokens and typography first,
+  as the later sheets read them; then the shared sheets shell, surfaces, controls and icons; then the page sheets, each
+  split-off sheet right after its parent. SheetOrderTests pins those three rules. The order among the page sheets is
+  the one below and isn't pinned: change-form.css loads after login.css on purpose. Re-check against Django's copy
+  after an upgrade.
 {% endcomment %}
 {% block responsive %}
 {{ block.super }}

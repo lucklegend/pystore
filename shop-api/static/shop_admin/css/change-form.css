@@ -25,8 +25,11 @@ fieldset.aligned .description {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* A fieldset that opens and closes. Its heading fills the card, so the whole width can be pressed. */
-fieldset.aligned summary {
+/* A fieldset that opens and closes. Its heading fills the card, so the whole width can be pressed. The fieldset holds only
+   its details, which lays the fields out instead, so the heading isn't held to the grid's tracks. `.collapse` outweighs
+   forms.css's grey bar. */
+fieldset.aligned:has(> details) { display: block; }
+fieldset.aligned.collapse summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -270,8 +273,10 @@ form .aligned div.radiolist input { margin: 0; }
   color: var(--md-sys-color-on-surface);
 }
 .inline-related h3 b { font-weight: inherit; }
-.inline-related h3 .inline_label {
+/* responsive.css pushes the title from the right on phones, which in RTL is its start. */
+.inline-group[data-inline-type="stacked"] .inline-related h3 .inline_label {
   min-width: 0;
+  margin-inline: 0;
   overflow-wrap: anywhere;
 }
 /* Delete, or the button that removes a row not saved yet, goes to the end. */
