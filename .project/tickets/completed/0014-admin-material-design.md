@@ -77,7 +77,7 @@ Decisions the diff doesn't explain:
 - Date and clock popovers stay inside the window with anchor positioning and `position-try-fallbacks` (>=768px, behind
   `@supports`). In RTL they open at the link over their own field (user approved); the 180px/110px margins mirror
   Django's `DateTimeShortcuts.js` and need re-checking on a Django upgrade. In LTR at 768-920px with the drawer open they
-  also cover their own link and field; the user hadn't confirmed that case when this closed.
+  also cover their own link and field; user approved (2026-12-21).
 - Not fixed: in RTL at <=1024px, Django's `responsive_rtl.css` padding on the inline "Add another" link beats ours.
 - Only Edge was tested. Firefox, Safari, a real phone and a screen reader were not.
 - Code review and security review have not run.
