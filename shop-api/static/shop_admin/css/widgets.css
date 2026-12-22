@@ -206,7 +206,7 @@ p.datetime > br { display: none; }
   .calendarbox::before, .clockbox::before { content: none; }
 }
 
-/* Seven 40px days, or seven equal ones in Django's narrower box */
+/* Seven 40px days, or seven equal ones in Django's narrower box, where each day shrinks to its column */
 .calendar table {
   width: min(280px, 100%);
   margin: 0 auto;
@@ -226,6 +226,29 @@ p.datetime > br { display: none; }
   border: 0;
   background: none;
 }
+.calendar td a {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: min(40px, 100%);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-full);
+}
+.calendar td.today a {
+  --_fg: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+  font-weight: 500;
+}
+/* Django paints the chosen day in a rule of the same weight, so this one paints it too. The states below tie with it
+   and come after. */
+.calendar td.selected a {
+  --_bg: var(--md-sys-color-primary);
+  --_fg: var(--md-sys-color-on-primary);
+  background: var(--_bg);
+  color: var(--_fg);
+}
 .calendar td a, .timelist a {
   --_bg: transparent;
   --_fg: var(--md-sys-color-on-surface);
@@ -238,25 +261,6 @@ p.datetime > br { display: none; }
   /* Django's hover and press are white on its own blue. */
   &:hover { background: color-mix(in srgb, var(--_fg) 8%, var(--_bg)); color: var(--_fg); }
   &:active { background: color-mix(in srgb, var(--_fg) 12%, var(--_bg)); color: var(--_fg); }
-}
-.calendar td a {
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--md-sys-shape-corner-full);
-}
-.calendar td.today a {
-  --_fg: var(--md-sys-color-primary);
-  border-color: var(--md-sys-color-primary);
-  font-weight: 500;
-}
-.calendar td.selected a {
-  --_bg: var(--md-sys-color-primary);
-  --_fg: var(--md-sys-color-on-primary);
 }
 
 /* The months' buttons, at the two ends of the heading */

@@ -47,12 +47,15 @@
     height: var(--shop-field-height);
     background: var(--shop-select-arrow);
   }
-  & .select2-selection--single .select2-selection__rendered {
+  /* [dir] so these outrank Select2's own RTL padding, `.select2-container[dir="rtl"] … __rendered` */
+  &[dir] .select2-selection--single .select2-selection__rendered {
     padding-inline: 16px 40px;
     color: inherit;
     line-height: calc(var(--shop-field-height) - 2px);
   }
-  & .select2-selection--single .select2-selection__rendered:has(.select2-selection__clear) { padding-inline-end: 76px; }
+  &[dir] .select2-selection--single .select2-selection__rendered:has(.select2-selection__clear) {
+    padding-inline-end: 76px;
+  }
   & .select2-selection__arrow { display: none; }
 
   /* Several values: chips, then the place to type */
