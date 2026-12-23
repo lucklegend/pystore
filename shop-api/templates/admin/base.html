@@ -1,0 +1,31 @@
+{% extends "admin/base.html" %}
+{% load static %}
+{% comment %}
+  Links the shop's Material look after Django's own sheets. It extends its own name, so Django's template is the
+  parent and nothing of it is copied. It is admin/base.html, not base_site.html, because the merge-tags page extends
+  admin/base.html directly. The `responsive` block is the last stylesheet Django links, so these win over it without
+  !important. The order, which is not the alphabetical order of static/shop_admin/css/: tokens and typography first,
+  as the later sheets read them; then the shared sheets shell, surfaces, controls and icons; then the page sheets, each
+  split-off sheet right after its parent. SheetOrderTests pins those three rules. The order among the page sheets is
+  the one below and isn't pinned: change-form.css loads after login.css on purpose. Re-check against Django's copy
+  after an upgrade.
+{% endcomment %}
+{% block responsive %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'shop_admin/css/tokens.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/typography.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/shell.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/surfaces.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/controls.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/icons.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/dashboard.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/login.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/change-list.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/pagination.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/payment-totals.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/change-form.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/widgets.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/selector-and-files.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/autocomplete.css' %}">
+<link rel="stylesheet" href="{% static 'shop_admin/css/confirmations.css' %}">
+{% endblock %}

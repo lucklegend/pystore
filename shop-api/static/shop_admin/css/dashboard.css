@@ -1,0 +1,156 @@
+/* The dashboard and each app's own page: a card per app, with one row per model, and the recent actions.
+   Both have the body class `dashboard`. Only the dashboard has #content-related. */
+
+.dashboard #content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--shop-gutter);
+  box-sizing: border-box;
+  width: auto;
+  max-width: 1440px;
+  margin: 0;
+}
+.dashboard #content > h1 { margin: 0 0 16px; }
+.dashboard #content > br { display: none; }
+.dashboard #content-main {
+  float: none;
+  width: auto;
+  columns: 2 360px;
+  column-gap: 16px;
+}
+@media (min-width: 960px) {
+  .dashboard #content:has(> #content-related) { grid-template-columns: minmax(0, 1fr) 320px; }
+  .dashboard #content > h1 { grid-column: 1 / -1; }
+}
+
+/* App cards */
+.dashboard #content-main > .module, #content-related {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--shop-surface-card);
+}
+.dashboard #content-main > .module {
+  break-inside: avoid;
+  margin: 0 0 16px;
+  padding-block-end: 8px;
+  overflow: clip;  /* a row's tint follows the card's corners */
+}
+.dashboard #content-main table { width: 100%; }
+.dashboard #content-main tr:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 4%, transparent); }
+.dashboard #content-main :is(th, td) {
+  padding: 4px 0;
+  border: 0;
+  vertical-align: middle;
+}
+.dashboard #content-main td:last-child { padding-inline-end: calc(var(--shop-gutter) - 12px); }
+.dashboard #content-main th {
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-large);
+  letter-spacing: var(--md-sys-typescale-body-large-tracking);
+}
+.dashboard #content-main th:not(:has(a)) { padding-inline-start: var(--shop-gutter); }  /* can only be added to */
+/* The model's icon is two pseudo-elements in one grid cell: a tile, and the icon on it. icons.css draws both. */
+.dashboard #content-main th a {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+  padding-inline: var(--shop-gutter) 8px;
+  border-radius: var(--md-sys-shape-corner-large);
+  outline-offset: -3px;  /* the card would cut a ring drawn outside */
+  color: inherit;
+  text-decoration: none;
+}
+.dashboard #content-main th a::before, .dashboard #content-main th a::after {
+  grid-area: 1 / 1;
+  place-self: center;
+}
+.dashboard #content-main th a::before {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--md-sys-shape-corner-medium);
+}
+.dashboard #content-main th a::after {
+  width: 20px;
+  height: 20px;
+}
+
+/* Add, Change and View: text buttons, drawn by controls.css. Each fills its cell. */
+.dashboard #content-main td a {
+  display: flex;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 12px;
+  color: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+
+/* Recent actions */
+.dashboard #content-related {
+  float: none;
+  width: auto;
+  margin: 0;
+}
+#content-related .module {
+  margin: 0;
+  border: 0;
+}
+#content-related .module h2 {
+  margin: 0;
+  padding: 16px var(--shop-gutter) 0;
+  border: 0;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-medium);
+  letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+}
+#content-related h3 {
+  margin: 0 0 8px;
+  padding: 0 var(--shop-gutter);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+#content-related p {
+  margin: 0;
+  padding: 0 var(--shop-gutter) 16px;
+}
+#content-related .actionlist {
+  margin: 0;
+  padding: 0 0 8px;
+}
+#content-related .actionlist li {
+  position: relative;
+  margin: 0;
+  padding-block: 8px;
+  padding-inline: calc(var(--shop-gutter) + 36px) var(--shop-gutter);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+#content-related .actionlist li::before {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: var(--shop-gutter);
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+/* Only the icons show. The words stay for screen readers. */
+@media (max-width: 767px) {
+  .dashboard #content-main th a { gap: 12px; }
+  .dashboard #content-main td a {
+    justify-content: center;
+    gap: 0;
+    width: 48px;
+    padding: 0;
+    font-size: 0;
+    letter-spacing: 0;
+  }
+  .dashboard #content-main td a::before {
+    width: 24px;
+    height: 24px;
+  }
+  .dashboard #content-main td:last-child { padding-inline-end: 8px; }
+}

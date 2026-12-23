@@ -1,0 +1,356 @@
+/* Add, change and password pages: form cards, field rows, inlines and the save row.
+   Login shares .form-row, .submit-row and .errorlist, so every rule here starts from something login doesn't have.
+   These rules load after responsive.css, so a layout that isn't for every width names its own. */
+
+/* Cards. The fields sit in as many columns as fit beside the drawer, two at most. */
+fieldset.aligned, .inline-group {
+  margin: 0 0 16px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--shop-surface-card);
+}
+fieldset.aligned {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 480px));
+  gap: 4px 24px;
+  padding: 16px var(--shop-gutter);
+}
+fieldset.aligned > :is(h2, h4, .description, details),
+.aligned .form-row:is(:has(textarea, select[multiple], .selector), :has(> .form-multiline)) {
+  grid-column: 1 / -1;
+}
+fieldset.aligned .fieldset-heading { padding: 0 0 8px; }
+fieldset.aligned .description {
+  padding: 0 0 8px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* A fieldset that opens and closes. Its heading fills the card, so the whole width can be pressed. The fieldset holds only
+   its details, which lays the fields out instead, so the heading isn't held to the grid's tracks. `.collapse` outweighs
+   forms.css's grey bar. */
+fieldset.aligned:has(> details) { display: block; }
+fieldset.aligned.collapse summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -16px calc(-1 * var(--shop-gutter));
+  padding: 16px var(--shop-gutter);
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: none;
+  color: var(--md-sys-color-on-surface);
+}
+fieldset.aligned summary:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+fieldset.aligned summary:active { background: color-mix(in srgb, currentColor 12%, transparent); }
+fieldset.aligned summary .fieldset-heading { padding: 0; }
+fieldset.aligned summary::after {
+  content: "";
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: var(--md-sys-color-on-surface-variant);
+  mask: var(--icon-expand) center / contain no-repeat;
+}
+fieldset.aligned details[open] > summary { margin-block-end: 0; }
+fieldset.aligned details[open] > summary::after { transform: rotate(180deg); }
+/* Browsers without ::details-content keep its fields in one column. */
+fieldset.aligned > details::details-content {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 480px));
+  gap: 4px 24px;
+}
+
+/* A field's row: label, field, help, error. Django prints the error first. */
+.aligned .form-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  overflow: visible;
+  font-size: 0.875rem;
+}
+.aligned .form-row > div {
+  width: auto;
+  min-width: 0;
+}
+.aligned .form-row > .errorlist { order: 1; }
+.aligned .flex-container {
+  flex-direction: column;
+  min-width: 0;
+}
+/* Several fields on one line */
+.aligned .form-multiline {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 8px 24px;
+}
+.aligned .form-multiline > div { padding: 0; }
+.aligned .fieldBox { margin: 0; }
+
+/* Django gives every label in these fieldsets a 160px or 200px column, or the full width on phones. */
+.aligned label, .inline-group[data-inline-type] .aligned label {
+  width: auto;
+  min-width: 0;
+  padding: 0;
+}
+.aligned label:not(.vCheckboxLabel)::after { content: none; }
+.aligned .flex-container > label {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+  overflow-wrap: anywhere;
+}
+/* A text field or dropdown has its label set into its top border. */
+.aligned .flex-container:has(
+  > :is(input:not([type=checkbox], [type=radio], [type=file], [type=hidden]), select, textarea),
+  > .related-widget-wrapper > select
+) > label {
+  position: relative;
+  align-self: flex-start;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  margin-block: 0 -8px;
+  margin-inline: 12px 0;
+  padding: 0 4px;
+  background: var(--shop-surface-card);
+}
+.aligned .flex-container:focus-within > label { color: var(--md-sys-color-primary); }
+
+.aligned .form-row .flex-container > input { margin: 0; }
+.aligned .flex-container > :is(input:not([type=checkbox], [type=radio], [type=file]), select, textarea) { width: 100%; }
+
+/* The password pages don't mark a row in error, so it is known by its error list. */
+.aligned .form-row:has(> .errorlist) .flex-container > label,
+.aligned .fieldBox.errors > label {
+  color: var(--md-sys-color-error);
+}
+.aligned .form-row:has(> .errorlist) .flex-container > input {
+  border-color: var(--md-sys-color-error);
+  outline-color: var(--md-sys-color-error);
+}
+
+/* Help and errors line up with the text in the field above them. */
+form .aligned ul {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+form .aligned .form-row div.help:not(.timezonewarning), form .aligned .form-row ul.errorlist {
+  width: auto;
+  margin: 0;
+  padding: 4px 16px 0;
+}
+form .aligned .form-row :is(.readonly, .radiolist), form .aligned .form-row .flex-container:has(.readonly, .radiolist) + div.help {
+  padding-inline: 0;
+}
+
+/* Values that can only be read */
+.aligned label + div.readonly {
+  padding: 2px 0 4px;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-large);
+  letter-spacing: var(--md-sys-typescale-body-large-tracking);
+  overflow-wrap: anywhere;
+}
+
+/* Checkboxes and radios. responsive.css stretches both on phones. */
+.aligned .form-row input:is([type=checkbox], [type=radio]) { flex: none; }
+.aligned .flex-container.checkbox-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+.aligned .checkbox-row > .vCheckboxLabel {
+  flex: 0 1 auto;
+  padding: 0;
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+form .aligned .form-row .checkbox-row + div.help:not(.timezonewarning) {
+  padding-block: 0;
+  padding-inline: 32px 0;
+}
+form .aligned div.radiolist {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0;
+}
+form .aligned div.radiolist div { margin: 0; }
+form .aligned div.radiolist label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  color: var(--md-sys-color-on-surface);
+}
+form .aligned div.radiolist input { margin: 0; }
+
+/* "Reset password" on the user page */
+.aligned a.button {
+  --_bg: var(--md-sys-color-secondary-container);
+  --_fg: var(--md-sys-color-on-secondary-container);
+}
+
+/* Inlines. The group is the card, and the fieldsets inside it have no edge of their own. */
+.inline-group { overflow: visible; }  /* Django scrolls the whole card, which would cut its focus rings off */
+.inline-group fieldset.module {
+  width: auto;
+  margin: 0;
+  border: 0;
+  background: none;
+}
+.inline-group .nonform, .inline-related > .nonfield { padding: 4px var(--shop-gutter) 8px; }
+
+/* Tabular: only the fieldset scrolls, and it mustn't be positioned. Each row's title is placed from .inline-related, so
+   it stays in view while the columns move under it. */
+.tabular fieldset.module {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tabular fieldset.module > h2 {
+  position: sticky;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  width: fit-content;
+}
+.inline-group .tabular :is(th, td):not(.original) {
+  padding: 12px 16px;
+  white-space: nowrap;
+}
+.inline-group .tabular :is(th, td):nth-child(2) { padding-inline-start: var(--shop-gutter); }
+.inline-group .tabular tr.has_original td:not(.original) { padding-block-start: 36px; }
+.inline-group .tabular td p {
+  margin: 0;
+  padding: 0;
+}
+.inline-group .tabular tr td.original {
+  padding: 0;
+  vertical-align: top;  /* the title starts where the cell's content would */
+}
+.inline-group .tabular td.original p {
+  inset-inline: 0;
+  height: auto;
+  padding-block: 12px 0;
+  padding-inline: var(--shop-gutter) 16px;
+  font: var(--md-sys-typescale-label-medium);
+  letter-spacing: var(--md-sys-typescale-label-medium-tracking);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: 1;  /* over the top of the frozen Delete cell below */
+}
+.tabular .form-row { --shop-field-height: 40px; }
+/* Delete stays at the card's end while the other columns scroll under it. Ticking it then never scrolls the table, so the
+   next row's first column is still whole when Tab reaches it: Edge and Chrome won't scroll back to a control that shows
+   32px or more. An inline that can't delete leaves the column empty, and it scrolls with the rest. */
+.inline-group .tabular :is(thead th:last-child, td.delete):not(:empty) {
+  position: sticky;
+  inset-inline-end: 0;
+  background: var(--shop-surface-card);
+}
+
+/* Stacked: a heading per row, then its fields. The long selectors tie with responsive.css, which boxes each row. */
+.inline-group[data-inline-type="stacked"] .inline-related {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.inline-group[data-inline-type="stacked"] .inline-related .module { padding: 8px var(--shop-gutter); }
+.inline-group[data-inline-type="stacked"] .inline-related .module .form-row { border: 0; }
+.inline-group[data-inline-type="stacked"] .inline-related h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  box-sizing: border-box;
+  min-height: 48px;
+  margin: 0;
+  padding: 4px var(--shop-gutter);
+  border: 0;
+  background: var(--shop-surface-inset);
+  color: var(--md-sys-color-on-surface);
+}
+.inline-related h3 b { font-weight: inherit; }
+/* responsive.css pushes the title from the right on phones, which in RTL is its start. */
+.inline-group[data-inline-type="stacked"] .inline-related h3 .inline_label {
+  min-width: 0;
+  margin-inline: 0;
+  overflow-wrap: anywhere;
+}
+/* Delete, or the button that removes a row not saved yet, goes to the end. */
+.inline-group[data-inline-type="stacked"] .inline-related h3 > :is(.delete, span:has(.inline-deletelink)) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  float: none;
+  margin: 0;
+  margin-inline-start: auto;
+  padding: 0;
+}
+.inline-related h3 span.delete label {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+/* "Add another", a text button */
+.inline-group[data-inline-type] div.add-row, .inline-group .tabular tr.add-row td {
+  margin: 0;
+  padding: 8px calc(var(--shop-gutter) - 12px);
+  border: 0;
+  background: none;
+}
+.inline-group div.add-row a, .inline-group .tabular tr.add-row td a {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--shop-button-height);
+  padding: 0 12px;
+  border-radius: var(--shop-button-corner);
+  color: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  text-decoration: none;
+  transition:
+    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+}
+/* The tabular one stays at the start of the card while the columns scroll, and leaves its focus ring's 5px inside it. */
+.inline-group .tabular tr.add-row td a {
+  position: sticky;
+  inset-inline-start: max(5px, calc(var(--shop-gutter) - 12px));
+}
+.inline-group .add-row a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+.inline-group .add-row a:active {
+  border-radius: var(--md-sys-shape-corner-small);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+/* Save row. Login's keeps its own. */
+body:not(.login) .submit-row {
+  gap: 8px;
+  margin: 8px 0 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+
+@media (min-width: 768px) {
+  body:not(.login) .submit-row { align-items: center; }
+}
+
+@media (max-width: 767px) {
+  /* The checkbox is 24px here. */
+  form .aligned .form-row .checkbox-row + div.help:not(.timezonewarning) { padding-inline-start: 36px; }
+}
+
+@media (forced-colors: active) {
+  fieldset.aligned summary::after { forced-color-adjust: none; }
+  .aligned a.button {
+    --_bg: ButtonFace;
+    --_fg: ButtonText;
+  }
+}

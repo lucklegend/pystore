@@ -1,0 +1,45 @@
+/* The totals panel above the Payments list. Its markup is in templates/admin/store/payment/change_list.html. */
+
+.payment-totals {
+  margin: 8px 16px;
+  padding: 4px 0;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--shop-surface-inset);
+}
+.payment-totals h2 { padding: 12px 16px 4px; }
+.payment-totals p.help {
+  max-width: 90ch;
+  margin: 0;
+  padding: 0 16px 8px;
+}
+/* Takes focus, so the arrow keys can reach Net on a narrow screen. */
+.payment-totals-scroll {
+  border-radius: inherit;
+  outline-offset: -3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#changelist .payment-totals tbody th {
+  padding: 12px 16px;
+  white-space: nowrap;
+}
+.payment-totals td {
+  padding: 12px 16px;
+  font: var(--md-sys-typescale-title-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+  text-align: end;
+  white-space: nowrap;
+}
+.payment-totals td .quiet {
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+.payment-totals td strong {
+  color: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-title-large-emphasized);
+  letter-spacing: var(--md-sys-typescale-title-large-emphasized-tracking);
+}
+/* The admin removes the padding of headings in #changelist. This lines them up with the cells below. */
+#changelist .payment-totals thead th { padding: 8px 16px; }
+.payment-totals thead th:not(:first-child) { text-align: end; }

@@ -187,6 +187,21 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+# The admin's own sheets, fonts and icons (static/shop_admin/). runserver serves them as they are.
+STATICFILES_DIRS = [BASE_DIR / "static"]
+# STORAGES replaces Django's defaults as a whole, so "default" is named too: it is where uploads go.
+# With DEBUG off, file names carry a content hash, so a changed sheet is never read from a browser's cache.
+# That needs `collectstatic` before the server starts: without its manifest, pages that link static files fail.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage"
+            if DEBUG
+            else "django.contrib.staticfiles.storage.ManifestStaticFilesStorage"
+        )
+    },
+}
 # Absolute, so image and document URLs in CMS rich text work on the storefront host too.
 MEDIA_URL = f"{SHOP_API_PUBLIC_URL}/media/"
 MEDIA_ROOT = BASE_DIR / "media"

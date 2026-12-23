@@ -1,0 +1,113 @@
+/* Cards, tables, messages and error notes. Selectors repeat Django's, so they tie and win by loading later.
+   A card's edge and fill are drawn by the page that lays it out, because Django nests one .module in another. */
+
+/* Cards */
+fieldset { border: 0; }
+.module {
+  margin-bottom: 16px;
+  border-radius: var(--md-sys-shape-corner-large);
+}
+.module h2, .module caption, .inline-group h2, fieldset .fieldset-heading, fieldset .inline-heading {
+  padding: 16px var(--shop-gutter) 8px;
+  border: 0;
+  background: none;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-medium);
+  letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+  text-align: start;
+  text-transform: none;
+}
+
+/* Tables: lines, no zebra */
+td, th {
+  padding: 12px;
+  border-bottom-color: var(--md-sys-color-outline-variant);
+  font: var(--md-sys-typescale-body-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+  vertical-align: middle;
+}
+th {
+  font-weight: 500;
+  text-align: start;
+}
+tbody tr:last-child > :is(td, th) { border-bottom: 0; }
+/* 13px is one step off the type scale, so more columns fit. */
+thead th, tfoot td {
+  padding: 12px;
+  border-top: 0;
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  text-transform: none;
+}
+/* Django's zebra selectors, each of which would otherwise paint over a card, a selected row or an error */
+tr.alt, tr:nth-child(odd), tr:nth-child(even), .row-form-errors, tr:nth-child(odd) + .row-form-errors,
+tr:nth-child(even) .errorlist, tr:nth-child(odd) + .row-form-errors .errorlist {
+  background: none;
+}
+
+/* Sortable headings */
+table thead th .text :is(a, span) { padding: 12px; }
+table thead th .text a:is(:link, :visited) { color: inherit; }
+table thead th .text a:is(:focus, :hover) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  color: var(--md-sys-color-on-surface);
+  text-decoration: none;
+}
+thead th.sorted {
+  background: none;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+
+/* Messages. icons.css draws the 24px icon in the start padding. */
+.content > ul.messagelist { padding-inline: var(--shop-gutter); }
+ul.messagelist li, .errornote {
+  position: relative;
+  margin: 0 0 12px;
+  padding-block: 14px;
+  padding-inline: 52px 16px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-medium);
+  outline: 1px solid transparent;  /* High contrast drops the fill and shows this edge. */
+  outline-offset: -1px;
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+ul.messagelist li {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+ul.messagelist li.success {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+ul.messagelist li.warning {
+  background: var(--shop-color-warning-container);
+  color: var(--shop-color-on-warning-container);
+}
+ul.messagelist li.error, .errornote {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+ul.messagelist li a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+/* Field errors: under the field in a form, above it in a table */
+ul.errorlist {
+  margin: 4px 0 0;
+  background: none;
+}
+td ul.errorlist { margin: 0 0 4px; }
+ul.errorlist li {
+  margin: 0;
+  padding: 0;
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}

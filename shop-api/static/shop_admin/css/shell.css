@@ -1,0 +1,347 @@
+/* The frame around every page: app bar, breadcrumbs, navigation drawer, content area, popups.
+   These rules load after responsive.css, so a layout that isn't for every width names its own. */
+
+/* The window is what scrolls, never a part of the page: Django places its calendar from page offsets. */
+html { scroll-padding-top: calc(var(--shop-app-bar-height) + 16px); }  /* keeps what gets focus clear of the app bar */
+body { background: var(--shop-surface-page); }
+/* Grows with the page. At Django's 100% the sticky app bar would let go after one screen. */
+#container {
+  min-width: 0;
+  height: auto;
+  min-height: 100%;
+}
+
+.skip-to-content-link {
+  z-index: 40;
+  box-sizing: border-box;
+  height: var(--shop-button-height);
+  margin: 8px;
+  padding: 9px 24px;
+  border: 1px solid transparent;
+  border-radius: var(--shop-button-corner);
+  background: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+.skip-to-content-link:is(:link, :visited) {
+  color: var(--md-sys-color-on-primary);
+  text-decoration: none;
+}
+.skip-to-content-link:focus { inset-inline: 0 auto; }
+#content-start:focus { outline: none; }  /* the skip link's target, not a control */
+
+/* App bar */
+#header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: var(--shop-app-bar-height);
+  padding: 4px var(--shop-gutter);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+#branding {
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+#branding .theme-toggle { margin-inline-start: auto; }  /* signed out, there are no user links to hold it */
+
+#site-name {
+  margin: 0;
+  font-weight: 500;
+  font-size: 1.25rem;
+  line-height: 1.5rem;
+}
+/* The shop mark is two pseudo-elements in one grid cell: a green tile, and the icon on it. */
+#site-name a:is(:link, :visited) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  color: var(--header-branding-color);
+  text-decoration: none;
+}
+#site-name a::before, #site-name a::after {
+  content: "";
+  grid-area: 1 / 1;
+  place-self: center;
+}
+#site-name a::before {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-primary);
+}
+#site-name a::after {
+  width: 22px;
+  height: 22px;
+  background: var(--md-sys-color-on-primary);
+  mask: var(--icon-storefront) center / contain no-repeat;
+}
+
+/* "Welcome," and the slashes between the links are bare text. A size of 0 hides them, and each child sets its own. */
+#user-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 0;
+  letter-spacing: 0;
+  text-transform: none;
+}
+#user-tools strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  margin-inline-end: 8px;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  overflow-wrap: anywhere;
+}
+
+/* Everything pressed in the app bar: user links, theme button, and the drawer's menu button. controls.css draws them as
+   text and icon buttons. */
+#user-tools a:is(:link, :visited), #logout-form button, .theme-toggle, #toggle-nav-sidebar {
+  flex: none;
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+#user-tools a:is(:link, :visited), #logout-form button {
+  padding: 0 12px;
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  text-transform: none;
+  white-space: nowrap;
+}
+.theme-toggle, #toggle-nav-sidebar { width: 40px; }
+:is(#user-tools a, #logout-form button, .theme-toggle, #toggle-nav-sidebar):hover { margin-block: 0; }
+/* Django's theme icons sit on a square in `color`, which would show on the hover tint. */
+#header .theme-toggle svg {
+  fill: var(--md-sys-color-on-surface-variant);
+  color: transparent;
+}
+
+/* Breadcrumbs. The drawer starts beside them, through a margin of --shop-crumbs-height below. */
+div.breadcrumbs {
+  box-sizing: border-box;
+  min-height: var(--shop-crumbs-height);
+  padding: 12px var(--shop-gutter);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+div.breadcrumbs a:is(:hover, :focus) { color: var(--link-hover-color); }
+
+/* Content */
+#content, .popup #content {
+  position: relative;  /* .object-tools is placed from it */
+  padding: 8px var(--shop-gutter) 40px;
+}
+/* The dashboard and popups have no breadcrumbs, so they need space above. */
+body:not(.login) #container:not(:has(> nav)) #content-start { padding-block-start: 16px; }
+
+/* Drawer. Django opens and closes it by .shifted on .main, and hides it at 767px and below. */
+#toggle-nav-sidebar {
+  position: fixed;
+  inset-block-start: calc((var(--shop-app-bar-height) - var(--shop-button-height)) / 2);
+  inset-inline: 16px auto;
+  z-index: 31;  /* drawn in the app bar, but it comes just before the drawer in the page */
+}
+#toggle-nav-sidebar::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  /* Both icons are layers from the first paint, so both are loaded; the state only changes which one has a size.
+     Changing the image instead left the button blank for a few frames while the other one loaded. */
+  mask: var(--icon-menu) center / contain no-repeat, var(--icon-menu-open) center / 0 0 no-repeat;
+}
+.shifted #toggle-nav-sidebar::before { mask-size: 0 0, contain; }
+[dir="rtl"] #toggle-nav-sidebar::before { transform: scaleX(-1); }
+
+#nav-sidebar, [dir="rtl"] #nav-sidebar {
+  inset-block-start: var(--shop-app-bar-height);
+  inset-inline: auto;
+  box-sizing: border-box;
+  flex: 0 0 var(--shop-drawer-width);
+  max-height: calc(100vh - var(--shop-app-bar-height));
+  margin-inline: calc(-1 * var(--shop-drawer-width)) 0;
+  padding: 12px;
+  border: 0;
+  background: var(--shop-surface-page);
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
+}
+.main.shifted > #nav-sidebar, [dir="rtl"] .main.shifted > #nav-sidebar { margin-inline: 0; }
+.main > #nav-sidebar + .content { max-width: 100%; }
+@media (min-width: 768px) {
+  #container:has(#toggle-nav-sidebar) > #header { padding-inline-start: 72px; }
+  #container:has(> nav .breadcrumbs) #nav-sidebar { margin-block-start: calc(-1 * var(--shop-crumbs-height)); }
+  #container:has(> .main.shifted > #nav-sidebar) > nav .breadcrumbs {
+    padding-inline-start: calc(var(--shop-drawer-width) + var(--shop-gutter));
+  }
+  .main.shifted > #nav-sidebar + .content { max-width: calc(100% - var(--shop-drawer-width)); }
+}
+
+#nav-filter {
+  height: 40px;
+  margin: 0 0 12px;
+  padding: 0 16px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--shop-surface-card);
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+#nav-filter::placeholder {
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 1;
+}
+#nav-filter:hover { border-color: var(--md-sys-color-on-surface); }
+#nav-filter:focus {
+  border-color: var(--md-sys-color-primary);
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}
+#nav-filter.no-results {
+  border-color: var(--md-sys-color-error);
+  outline-color: var(--md-sys-color-error);
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+
+/* The filter hides rows by an inline `display`, so rows stay table rows. A row's tint is drawn on its two cells, which
+   can have round ends. `[dir]` is always there: it outranks Django's own right-to-left padding. */
+#nav-sidebar .module {
+  margin: 0 0 12px;
+  border: 0;
+  background: none;
+}
+#nav-sidebar table {
+  border-collapse: separate;
+  border-spacing: 0 2px;
+}
+[dir] #nav-sidebar .module caption { padding: 8px 16px 6px; }
+/* `[dir]` outranks nav_sidebar.css's bold for the current app. */
+[dir] #nav-sidebar .module caption a:is(:link, :visited) {
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-label-medium);
+  letter-spacing: var(--md-sys-typescale-label-medium-tracking);
+}
+[dir] #nav-sidebar .module :is(th, td) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  vertical-align: middle;
+}
+[dir] #nav-sidebar .module th {
+  border-start-start-radius: var(--md-sys-shape-corner-full);
+  border-end-start-radius: var(--md-sys-shape-corner-full);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+[dir] #nav-sidebar .module td {
+  border-start-end-radius: var(--md-sys-shape-corner-full);
+  border-end-end-radius: var(--md-sys-shape-corner-full);
+  line-height: 0;
+}
+[dir] #nav-sidebar .module td:empty { padding-inline-end: 40px; }  /* no "+": keeps the row's round end */
+#nav-sidebar .module tr a:is(:link, :visited) {
+  color: inherit;
+  text-decoration: none;
+}
+#nav-sidebar .module th a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+  padding-inline: 16px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+}
+[dir] #nav-sidebar .module th:not(:has(a)) { padding: 10px 16px; }  /* a model that can only be added to has no link */
+#nav-sidebar .module th a::before {
+  width: 20px;
+  height: 20px;
+}
+/* "+", an icon button drawn by controls.css: the word "Add" stays for screen readers */
+#nav-sidebar .module a.addlink {
+  --shop-button-height: 32px;
+  --shop-button-corner: 16px;
+  width: var(--shop-button-height);
+  margin-inline: 4px;
+  font-size: 0;
+  letter-spacing: 0;
+}
+#nav-sidebar .module a.addlink::before {
+  width: 20px;
+  height: 20px;
+}
+[dir] #nav-sidebar .module tr:hover :is(th, td) { background: color-mix(in srgb, currentColor 8%, transparent); }
+[dir] #nav-sidebar .module tr:active :is(th, td) { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+#nav-sidebar .current-model { background: none; }
+[dir] #nav-sidebar .module .current-model :is(th, td) {
+  --_bg: var(--md-sys-color-secondary-container);
+  background: var(--_bg);
+  color: var(--md-sys-color-on-secondary-container);
+}
+[dir] #nav-sidebar .module .current-model:hover :is(th, td) {
+  background: color-mix(in srgb, currentColor 8%, var(--_bg));
+}
+[dir] #nav-sidebar .module .current-model:active :is(th, td) {
+  background: color-mix(in srgb, currentColor 12%, var(--_bg));
+}
+[dir] #nav-sidebar .module .current-model th {
+  font: var(--md-sys-typescale-label-large-emphasized);
+  letter-spacing: var(--md-sys-typescale-label-large-emphasized-tracking);
+}
+
+@media (max-width: 1023px) {
+  #user-tools strong { display: none; }
+}
+
+/* The user links become icons, drawn in icons.css. Their words stay for screen readers. */
+@media (max-width: 767px) {
+  /* Django hides it with the drawer. controls.css's icon button would show it again, and `[dir]` outranks that. */
+  [dir] #toggle-nav-sidebar { display: none; }
+  #header {
+    gap: 4px;
+    padding-inline-end: 8px;
+  }
+  #site-name {
+    font-size: 1rem;
+    line-height: 1.25rem;
+  }
+  #user-tools { gap: 0; }
+  #user-tools a:is(:link, :visited), #logout-form button, .theme-toggle {
+    width: 44px;
+    padding: 0;
+    font-size: 0;
+    letter-spacing: 0;
+  }
+}
+
+/* Windows high contrast. Filled shapes take a system pair, so their text needs no plate behind it. */
+@media (forced-colors: active) {
+  .skip-to-content-link:is(:link, :visited) {
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  #site-name a::before, #site-name a::after, #toggle-nav-sidebar::before { forced-color-adjust: none; }
+  #site-name a::after { background: Canvas; }
+  [dir] #nav-sidebar .module .current-model :is(th, td) {
+    --_bg: SelectedItem;
+    color: SelectedItemText;
+    forced-color-adjust: none;
+  }
+}

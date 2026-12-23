@@ -1,0 +1,114 @@
+/* The login page: one card in the middle, with the shop mark at its top and the theme button in its corner. */
+
+/* `body` outranks responsive.css's phone padding. The padding keeps a card taller than the window off its edges. */
+body.login {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 24px 16px;
+  background: var(--shop-surface-page);
+}
+.login #container {
+  box-sizing: border-box;  /* its edge stays inside the 420px, and inside the body's 16px on phones */
+  width: 100%;
+  max-width: 420px;
+  min-height: 0;
+  margin: 0;
+  overflow: visible;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background: var(--shop-surface-card);
+}
+
+/* The app bar is the card's heading here. */
+.login #header {
+  position: static;
+  min-height: 0;
+  padding: 40px 32px 0;
+  border: 0;
+  background: none;
+}
+.login #branding { justify-content: center; }
+.login #site-name {
+  font: var(--md-sys-typescale-headline-small-emphasized);
+  letter-spacing: var(--md-sys-typescale-headline-small-emphasized-tracking);
+}
+.login #site-name a:is(:link, :visited) {
+  grid-template-columns: 1fr;
+  gap: 16px;
+  text-align: center;
+}
+.login #site-name a::before {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--md-sys-shape-corner-large);
+}
+.login #site-name a::after {
+  width: 32px;
+  height: 32px;
+}
+.login .theme-toggle {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+}
+
+.login #content { padding: 24px 32px 32px; }
+.login #content-main { float: none; }
+.login br { display: none; }
+
+/* Fields. The label is set into the field's top border. */
+.login .form-row {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+  overflow: visible;
+}
+.login .form-row + .form-row { margin: 0; }
+.login .form-row label {
+  position: relative;
+  align-self: flex-start;
+  margin-block: 0 -8px;
+  margin-inline: 12px 0;
+  padding: 0 4px;
+  background: var(--shop-surface-card);
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+.login .form-row:focus-within label { color: var(--md-sys-color-primary); }
+.login .form-row :is(#id_username, #id_password) {
+  height: 56px;
+  padding: 0 16px;
+}
+/* Django prints a field's error first. It reads better under the field. */
+.login .form-row .errorlist { order: 1; }
+.login .form-row:has(.errorlist) label { color: var(--md-sys-color-error); }
+.login .form-row:has(.errorlist) input {
+  border-color: var(--md-sys-color-error);
+  outline-color: var(--md-sys-color-error);
+}
+
+.login .submit-row { padding: 16px 0 0; }
+.login .submit-row input {
+  --_bg: var(--md-sys-color-primary);
+  --_fg: var(--md-sys-color-on-primary);
+  /* As tall at every width as a phone's button, since it is the only one on the card. */
+  --shop-button-height: 48px;
+  --shop-button-corner: 24px;
+  width: 100%;
+  text-transform: none;
+}
+
+@media (max-width: 767px) {
+  .login #header { padding: 40px 20px 0; }
+  .login #content { padding: 24px 20px; }
+}
+
+/* Windows high contrast: the filled colours set above would hide the button's text. */
+@media (forced-colors: active) {
+  .login .submit-row input {
+    --_bg: ButtonFace;
+    --_fg: ButtonText;
+  }
+}

@@ -1,0 +1,308 @@
+/* Django's form widgets: related-object buttons, dates and times with their popovers, and the buttons the two-list
+   selector shares. The selector's boxes and the files are in selector-and-files.css. Pictures come from icons.css. They are drawn on a pseudo-element or a span, never on what takes focus. */
+
+/* Text buttons: "Today", "Now", a popover's links, "Choose all". The "|" between two links is bare text: a size of 0
+   hides it. */
+.datetime .datetimeshortcuts, .calendar-shortcuts { font-size: 0; }
+.datetimeshortcuts a, .calendar-shortcuts a, .calendar-cancel a, .selector :is(.selector-chooseall, .selector-clearall) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--shop-button-height);
+  margin: 0;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--shop-button-corner);
+  background: none;
+  color: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  text-align: center;
+}
+
+/* Icon buttons: the related-object buttons, the calendar and clock buttons, the calendar's months, the selector's arrows */
+a.related-widget-wrapper-link, .datetimeshortcuts a:has(> .date-icon, > .clock-icon),
+.calendarbox :is(.calendarnav-previous, .calendarnav-next), .selector :is(.selector-add, .selector-remove) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--shop-button-height);
+  height: var(--shop-button-height);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--shop-button-corner);
+  background: none;
+}
+
+.datetimeshortcuts a, .calendar-shortcuts a, .calendar-cancel a, a.related-widget-wrapper-link,
+.calendarbox :is(.calendarnav-previous, .calendarnav-next), .selector button {
+  text-decoration: none;
+  transition:
+    background-color var(--shop-duration-fast-effects) var(--shop-spring-fast-effects),
+    border-radius var(--shop-duration-fast-spatial) var(--shop-spring-fast-spatial);
+
+  &:is(:any-link, :enabled):hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  &:is(:any-link, :enabled):active {
+    border-radius: var(--md-sys-shape-corner-small);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+}
+
+/* A field and the buttons for the object it names */
+.related-widget-wrapper {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0 4px;
+  float: none;
+  min-width: 0;
+  margin: 0;
+}
+.related-widget-wrapper > select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.related-widget-wrapper:has(> .selector) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.related-widget-wrapper > .selector {
+  flex: 1 1 100%;
+  margin-block-start: 4px;
+}
+a.related-widget-wrapper-link { color: var(--md-sys-color-on-surface-variant); }
+/* Nothing is chosen yet, so there is nothing to change, delete or view. */
+a.related-widget-wrapper-link:not(:any-link) {
+  filter: none;
+  opacity: 0.6;
+}
+@media (max-width: 767px) {
+  /* Under the field, at the end. A table's cell scrolls instead. */
+  .related-widget-wrapper:not(td > *) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .related-widget-wrapper:not(td > *) > select { flex: 1 1 100%; }
+}
+
+/* A date and its time: rows of a word, a field and its shortcuts. The time zone note spans them. `form` matches
+   Django's RTL sheet, which hides the overflow and so cuts the focus rings. */
+form .form-row p.datetime {
+  display: grid;
+  grid-template-columns: auto minmax(7.5rem, 10rem) 1fr;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+p.datetime > br { display: none; }
+.form-row .datetime input:is(.vDateField, .vTimeField) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+.form-row .datetime .datetimeshortcuts {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+.form-row .datetime .timezonewarning {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+.datetimeshortcuts :is(.date-icon, .clock-icon) {
+  top: 0;
+  background: var(--md-sys-color-primary);
+  mask: var(--_icon) center / contain no-repeat;
+}
+.datetimeshortcuts .date-icon { --_icon: var(--icon-calendar); }
+.datetimeshortcuts .clock-icon { --_icon: var(--icon-clock); }
+
+/* Popovers. Their z-index is above the app bar's 30 and the skip link's 40. They keep Django's width unless something
+   keeps them in the window: the middle of a phone, or anchor positioning below. */
+.calendarbox, .clockbox {
+  z-index: 50;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid transparent;  /* High contrast drops the shadow and shows this edge. */
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--shop-surface-popover);
+  box-shadow: var(--md-sys-elevation-level2);
+  color: var(--md-sys-color-on-surface);
+}
+.calendar caption, .clockbox h2 {
+  padding: 10px 40px;
+  background: none;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+  text-align: center;
+}
+.clockbox h2 { padding: 10px 8px; }
+.calendar-shortcuts {
+  padding: 4px 0 0;
+  border: 0;
+  background: none;
+}
+.calendar-cancel, .calendar-cancel:is(:hover, :focus) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* Django sets `left` and `top` from the link, and nothing keeps the box in the window. Its own field is always in the
+   window, so the box opens over it: in LTR Django's `left` is 17px after the link, and `translate` brings the box's
+   right edge back to the link's; in RTL `left` is 180px (a clock 110px) before the link, a guess at its own box's
+   width, and the margin starts the box at the link.
+   Where anchor positioning works the box is wider and goes back to Django's place in LTR. Spanning the page makes it
+   anchor-positioned, so where it would pass `right: 16px` it moves to `--shop-popover-end`, 16px from the window's
+   right edge. A box near the page's end lengthens the page, so `bottom` lets it pass the end: otherwise neither place
+   fits and the box stays where it runs off. Only the right edge can be tested, so RTL keeps its margin. */
+@position-try --shop-popover-end {
+  right: 16px;
+  left: auto;
+  margin-left: 0;
+  justify-self: right;
+}
+@media (min-width: 768px) {
+  .calendarbox, .clockbox { translate: calc(var(--shop-button-height) - 17px - 100%); }
+  [dir="rtl"] .calendarbox { translate: none; margin-left: 180px; }
+  [dir="rtl"] .clockbox { translate: none; margin-left: 110px; }
+  @supports (position-area: center) {
+    #container { anchor-name: --shop-page; }
+    .calendarbox, .clockbox {
+      position-anchor: --shop-page;
+      position-area: span-all;
+      right: 16px;
+      bottom: -100vh;
+      justify-self: left;
+      align-self: start;
+      translate: none;
+      position-try-fallbacks: --shop-popover-end;
+    }
+    .calendarbox { width: 304px; }
+    .clockbox { width: 160px; }
+  }
+}
+/* On phones they sit in the middle. The shade is a shadow: Django's ::before would cover the box's own background. */
+@media (max-width: 767px) {
+  .calendarbox, .clockbox {
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--md-sys-color-scrim) 50%, transparent);
+  }
+  .calendarbox { width: 304px; }
+  .clockbox { width: 160px; }
+  .calendarbox::before, .clockbox::before { content: none; }
+}
+
+/* Seven 40px days, or seven equal ones in Django's narrower box, where each day shrinks to its column */
+.calendar table {
+  width: min(280px, 100%);
+  margin: 0 auto;
+  table-layout: fixed;
+  background: none;
+}
+.calendar th {
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+.calendar :is(td, td.nonday) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.calendar td a {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: min(40px, 100%);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-full);
+}
+.calendar td.today a {
+  --_fg: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+  font-weight: 500;
+}
+/* Django paints the chosen day in a rule of the same weight, so this one paints it too. The states below tie with it
+   and come after. */
+.calendar td.selected a {
+  --_bg: var(--md-sys-color-primary);
+  --_fg: var(--md-sys-color-on-primary);
+  background: var(--_bg);
+  color: var(--_fg);
+}
+.calendar td a, .timelist a {
+  --_bg: transparent;
+  --_fg: var(--md-sys-color-on-surface);
+  background: var(--_bg);
+  color: var(--_fg);
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+
+  &:focus { background: var(--_bg); color: var(--_fg); }
+  /* Django's hover and press are white on its own blue. */
+  &:hover { background: color-mix(in srgb, var(--_fg) 8%, var(--_bg)); color: var(--_fg); }
+  &:active { background: color-mix(in srgb, var(--_fg) 12%, var(--_bg)); color: var(--_fg); }
+}
+
+/* The months' buttons, at the two ends of the heading */
+.calendarbox :is(.calendarnav-previous, .calendarnav-next) {
+  top: 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0;
+  text-indent: 0;
+}
+.calendarbox .calendarnav-previous {
+  --_icon: var(--icon-chevron-left);
+  inset-inline: 10px auto;
+}
+.calendarbox .calendarnav-next {
+  --_icon: var(--icon-chevron-right);
+  inset-inline: auto 10px;
+}
+:is(.calendarnav-previous, .calendarnav-next)::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  mask: var(--_icon) center / contain no-repeat;
+}
+[dir="rtl"] :is(.calendarnav-previous, .calendarnav-next)::before { transform: scaleX(-1); }
+
+.timelist a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--shop-button-height);
+  padding: 0 8px;
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.timelist a:focus-visible { outline-offset: -3px; }  /* the rows touch, and the box may scroll */
+
+/* Windows high contrast. The selector's and the files' part is in selector-and-files.css. */
+@media (forced-colors: active) {
+  .datetimeshortcuts :is(.date-icon, .clock-icon) { forced-color-adjust: none; }
+  .calendar td.selected a {
+    --_bg: SelectedItem;
+    --_fg: SelectedItemText;
+    forced-color-adjust: none;
+  }
+}

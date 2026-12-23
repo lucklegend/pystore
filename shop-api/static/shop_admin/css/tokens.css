@@ -1,0 +1,207 @@
+/* The admin's design tokens: Material 3 roles in the shop's green, and Django's own variables pointed at them.
+   `:root, html[data-theme]` ties with Django's selectors for its variables, so these win by loading later.
+   Django sets color-scheme for its theme button, and light-dark() follows it. */
+
+/* Keep this block first and each colour role on one line: config/test_admin_theme.py reads the hex pairs from it. */
+:root, html[data-theme] {
+  /* Colour roles: light, dark */
+  --md-sys-color-primary: light-dark(#2f5d50, #7fc1a9);
+  --md-sys-color-on-primary: light-dark(#ffffff, #00251c);
+  --md-sys-color-primary-container: light-dark(#b5eedb, #165042);
+  --md-sys-color-on-primary-container: light-dark(#165042, #b5eedb);
+  --md-sys-color-secondary: light-dark(#51625c, #b8cbc3);
+  --md-sys-color-on-secondary: light-dark(#ffffff, #24342e);
+  --md-sys-color-secondary-container: light-dark(#d4e7df, #36463f);
+  --md-sys-color-on-secondary-container: light-dark(#24342e, #d4e7df);
+  --md-sys-color-tertiary: light-dark(#416277, #a9cbe2);
+  --md-sys-color-tertiary-container: light-dark(#c5e7ff, #294b5e);
+  --md-sys-color-on-tertiary-container: light-dark(#294b5e, #c5e7ff);
+  --md-sys-color-error: light-dark(#b3261e, #f2b8b5);
+  --md-sys-color-on-error: light-dark(#ffffff, #601410);
+  --md-sys-color-error-container: light-dark(#f9dedc, #8c1d18);
+  --md-sys-color-on-error-container: light-dark(#8c1d18, #f9dedc);
+  --shop-color-warning: light-dark(#7d5700, #f3be62);
+  --shop-color-warning-container: light-dark(#ffdeab, #5f4100);
+  --shop-color-on-warning-container: light-dark(#5f4100, #ffdeab);
+  --md-sys-color-on-surface: light-dark(#191c1b, #e1e3e0);
+  --md-sys-color-on-surface-variant: light-dark(#3f4945, #bfc9c4);
+  --md-sys-color-outline: light-dark(#6f7975, #89938e);
+  --md-sys-color-outline-variant: light-dark(#dbe5df, #3f4945);  /* too faint to be a control's only edge */
+  --md-sys-color-inverse-surface: light-dark(#2e312f, #e1e3e0);
+  --md-sys-color-inverse-on-surface: light-dark(#eff1ee, #2e312f);
+  --md-sys-color-scrim: light-dark(#000000, #000000);
+
+  /* Surfaces. Named by place, since a place takes a different M3 surface in each theme. */
+  --shop-surface-page: light-dark(#f2f4f1, #111413);
+  --shop-surface-card: light-dark(#ffffff, #1d201f);
+  --shop-surface-inset: light-dark(#f2f4f1, #272b29);
+  --shop-surface-popover: light-dark(#ffffff, #323634);
+
+  /* Django's variables: every one that base.css and dark_mode.css set */
+  --primary: var(--md-sys-color-primary);
+  --secondary: var(--md-sys-color-primary);
+  --accent: var(--md-sys-color-primary);
+  --primary-fg: var(--md-sys-color-on-primary);
+
+  --body-fg: var(--md-sys-color-on-surface);
+  --body-bg: var(--shop-surface-card);
+  --body-quiet-color: var(--md-sys-color-on-surface-variant);
+  --body-medium-color: var(--md-sys-color-on-surface-variant);
+  --body-loud-color: var(--md-sys-color-on-surface);
+
+  --header-color: var(--md-sys-color-on-surface-variant);
+  --header-branding-color: var(--md-sys-color-on-surface);
+  --header-bg: var(--shop-surface-page);
+  --header-link-color: var(--md-sys-color-on-surface);
+
+  --breadcrumbs-fg: var(--md-sys-color-on-surface-variant);
+  --breadcrumbs-link-fg: var(--md-sys-color-primary);
+  --breadcrumbs-bg: var(--shop-surface-page);
+
+  --link-fg: var(--md-sys-color-primary);
+  --link-hover-color: var(--md-sys-color-on-primary-container);
+  --link-selected-fg: var(--md-sys-color-on-secondary-container);
+
+  --hairline-color: var(--md-sys-color-outline-variant);
+  --border-color: var(--md-sys-color-outline);
+
+  --error-fg: var(--md-sys-color-error);
+  --message-success-bg: var(--md-sys-color-primary-container);
+  --message-warning-bg: var(--shop-color-warning-container);
+  --message-error-bg: var(--md-sys-color-error-container);
+
+  --darkened-bg: var(--shop-surface-inset);
+  --selected-bg: var(--md-sys-color-secondary-container);
+  --selected-row: var(--md-sys-color-secondary-container);
+
+  --button-fg: var(--md-sys-color-on-primary);
+  --button-bg: var(--md-sys-color-primary);
+  --button-hover-bg: var(--md-sys-color-primary);
+  --default-button-bg: var(--md-sys-color-primary);
+  --default-button-hover-bg: var(--md-sys-color-primary);
+  --close-button-bg: var(--md-sys-color-secondary);
+  --close-button-hover-bg: var(--md-sys-color-secondary);
+  --delete-button-bg: var(--md-sys-color-error);
+  --delete-button-hover-bg: var(--md-sys-color-error);
+
+  --object-tools-fg: var(--md-sys-color-on-primary);
+  --object-tools-bg: var(--md-sys-color-primary);
+  --object-tools-hover-bg: var(--md-sys-color-primary);
+
+  --font-family-primary: "Roboto", system-ui, "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-family-monospace: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+
+  /* Type scale. Use a role as `font`, and its -tracking as `letter-spacing`. */
+  --md-sys-typescale-headline-medium-emphasized: 500 1.75rem/2.25rem var(--font-family-primary);
+  --md-sys-typescale-headline-medium-emphasized-tracking: 0;
+  --md-sys-typescale-headline-small-emphasized: 500 1.5rem/2rem var(--font-family-primary);
+  --md-sys-typescale-headline-small-emphasized-tracking: 0;
+  --md-sys-typescale-title-large-emphasized: 500 1.375rem/1.75rem var(--font-family-primary);
+  --md-sys-typescale-title-large-emphasized-tracking: 0;
+  --md-sys-typescale-title-medium: 500 1rem/1.5rem var(--font-family-primary);
+  --md-sys-typescale-title-medium-tracking: 0.009375rem;
+  --md-sys-typescale-title-small: 500 0.875rem/1.25rem var(--font-family-primary);
+  --md-sys-typescale-title-small-tracking: 0.00625rem;
+  --md-sys-typescale-body-large: 400 1rem/1.5rem var(--font-family-primary);
+  --md-sys-typescale-body-large-tracking: 0.03125rem;
+  --md-sys-typescale-body-medium: 400 0.875rem/1.25rem var(--font-family-primary);
+  --md-sys-typescale-body-medium-tracking: 0.015625rem;
+  --md-sys-typescale-body-small: 400 0.75rem/1rem var(--font-family-primary);
+  --md-sys-typescale-body-small-tracking: 0.025rem;
+  --md-sys-typescale-label-large: 500 0.875rem/1.25rem var(--font-family-primary);
+  --md-sys-typescale-label-large-tracking: 0.00625rem;
+  --md-sys-typescale-label-large-emphasized: 700 0.875rem/1.25rem var(--font-family-primary);
+  --md-sys-typescale-label-large-emphasized-tracking: 0.00625rem;
+  --md-sys-typescale-label-medium: 500 0.75rem/1rem var(--font-family-primary);
+  --md-sys-typescale-label-medium-tracking: 0.03125rem;
+
+  /* Shape */
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-full: 999px;
+  /* A button's resting corner. Half the height, not corner-full: from 999px the pressed change would show as a jump. */
+  --shop-button-corner: calc(var(--shop-button-height) / 2);
+
+  /* Elevation. Cards are flat; only popovers float. */
+  --md-sys-elevation-level2: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
+
+  /* Sizes and spacing */
+  --shop-app-bar-height: 64px;
+  --shop-drawer-width: 264px;
+  --shop-crumbs-height: 44px;
+  --shop-gutter: 24px;
+  --shop-field-height: 48px;
+  --shop-button-height: 40px;
+
+  --shop-focus-ring: 3px solid var(--md-sys-color-primary);
+
+  /* Motion: M3's standard fast springs, sampled. Spatial is for shape, effects for colour. */
+  --shop-duration-fast-spatial: 150ms;
+  --shop-spring-fast-spatial:
+    linear(0, 0.063, 0.2, 0.357, 0.505, 0.634, 0.737, 0.817, 0.877, 0.92, 0.95, 0.97, 0.983, 0.991, 1);
+  --shop-duration-fast-effects: 130ms;
+  --shop-spring-fast-effects:
+    linear(0, 0.113, 0.317, 0.512, 0.667, 0.779, 0.857, 0.909, 0.943, 0.964, 0.978, 0.987, 0.992, 0.995, 1);
+
+  /* Every dropdown's arrow, as a `background`. It takes the dropdown's text colour. */
+  --shop-select-arrow:
+    conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0) right 16px center / 10px 5px no-repeat;
+}
+
+html[dir="rtl"] {
+  --shop-select-arrow:
+    conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0) left 16px center / 10px 5px no-repeat;
+}
+
+@media (max-width: 767px) {
+  :root, html[data-theme] {
+    --shop-gutter: 16px;
+    --shop-field-height: 56px;
+    --shop-button-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root, html[data-theme] {
+    --shop-duration-fast-spatial: 0s;
+    --shop-duration-fast-effects: 0s;
+  }
+}
+
+/* Windows high contrast. The browser paints a Canvas plate behind all text, on a coloured fill too, so every text role
+   is CanvasText or LinkText. Text in Canvas would vanish unless its element sets forced-color-adjust: none. */
+@media (forced-colors: active) {
+  :root, html[data-theme] {
+    --md-sys-color-primary: LinkText;
+    --md-sys-color-on-primary: CanvasText;
+    --md-sys-color-primary-container: Canvas;
+    --md-sys-color-on-primary-container: CanvasText;
+    --md-sys-color-secondary: CanvasText;
+    --md-sys-color-on-secondary: CanvasText;
+    --md-sys-color-secondary-container: Canvas;
+    --md-sys-color-on-secondary-container: CanvasText;
+    --md-sys-color-tertiary: CanvasText;
+    --md-sys-color-tertiary-container: Canvas;
+    --md-sys-color-on-tertiary-container: CanvasText;
+    --md-sys-color-error: CanvasText;
+    --md-sys-color-on-error: CanvasText;
+    --md-sys-color-error-container: Canvas;
+    --md-sys-color-on-error-container: CanvasText;
+    --shop-color-warning: CanvasText;
+    --shop-color-warning-container: Canvas;
+    --shop-color-on-warning-container: CanvasText;
+    --md-sys-color-on-surface: CanvasText;
+    --md-sys-color-on-surface-variant: CanvasText;
+    --md-sys-color-outline: CanvasText;
+    --md-sys-color-outline-variant: CanvasText;
+    --md-sys-color-inverse-surface: CanvasText;
+    --md-sys-color-inverse-on-surface: CanvasText;
+    --shop-surface-page: Canvas;
+    --shop-surface-card: Canvas;
+    --shop-surface-inset: Canvas;
+    --shop-surface-popover: Canvas;
+  }
+}
