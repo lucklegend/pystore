@@ -80,4 +80,5 @@ Decisions the diff doesn't explain:
   also cover their own link and field; user approved (2026-12-21).
 - Not fixed: in RTL at <=1024px, Django's `responsive_rtl.css` padding on the inline "Add another" link beats ours.
 - Only Edge was tested. Firefox, Safari, a real phone and a screen reader were not.
-- Code review and security review have not run.
+- Code review ran in three parts over three rounds and closed 2026-12-23 with no open findings (fixes in b75b541,
+  e5b3151, a931f6a). Security review: in progress (2026-12-23).
