@@ -81,4 +81,7 @@ Decisions the diff doesn't explain:
 - Not fixed: in RTL at <=1024px, Django's `responsive_rtl.css` padding on the inline "Add another" link beats ours.
 - Only Edge was tested. Firefox, Safari, a real phone and a screen reader were not.
 - Code review ran in three parts over three rounds and closed 2026-12-23 with no open findings (fixes in b75b541,
-  e5b3151, a931f6a). Security review: in progress (2026-12-23).
+  e5b3151, a931f6a). Security review 2026-12-23: CLEARED WITH NOTES, no findings. Two pre-existing notes: the
+  project sends no Content-Security-Policy (`pagination.html` keeps an inline `onchange` that a policy would block), and
+  a file under `shop-api/static/admin/` would override Django's own admin assets. After deploy, check that `/static/`
+  serves `.svg` and `.woff2` with the right content type and `nosniff`.
