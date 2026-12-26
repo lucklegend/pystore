@@ -1,10 +1,9 @@
 from collections.abc import Sequence
-from decimal import Decimal
 
 from django import forms
 from django.contrib import admin, messages
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.forms.formsets import BaseFormSet
 from django.http import HttpRequest
 from django.utils import translation
@@ -15,7 +14,9 @@ from django.utils.translation import gettext_lazy as _
 
 # Registers PaymentAdmin. Django's autodiscovery imports only this module.
 from . import payment_admin  # noqa: F401
+from .cancel_by_staff import flag_money
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
+from .payment_admin import received_money, with_currency
 from .payments import holds_paid_payment
 from .refund_action import is_payments_staff
 from .services import StockShort, move_stock
@@ -40,28 +41,74 @@ class CategoryAdmin(admin.ModelAdmin):
     search_fields = ["name"]
 
 
+class NoSgdPriceFilter(admin.SimpleListFilter):
+    """Products with no SGD price, which aren't sold in Singapore."""
+
+    title = _("SGD price")
+    parameter_name = "sgd_price"
+
+    def lookups(self, request: HttpRequest, model_admin: admin.ModelAdmin) -> Sequence[tuple[str, str | Promise]]:
+        return [("none", _("No SGD price"))]
+
+    def queryset(self, request: HttpRequest, queryset: QuerySet[Product]) -> QuerySet[Product]:
+        if self.value() == "none":
+            return queryset.filter(price_sgd__isnull=True)
+        return queryset
+
+
+class ProductListForm(forms.ModelForm):
+    """Each changelist row's fields. The list gives them no label, and its two price boxes sit side by side."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        for name in ("price", "price_sgd"):
+            field = self.fields[name]
+            field.widget.attrs["aria-label"] = f"{field.label} for {self.instance.name}"
+
+
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ["name", "category", "price", "stock", "is_active", "updated_at"]
-    list_filter = ["is_active", "category"]
-    list_editable = ["price", "stock", "is_active"]
+    list_display = ["name", "category", "price", "price_sgd", "stock", "is_active", "updated_at"]
+    list_filter = ["is_active", "category", NoSgdPriceFilter]
+    list_editable = ["price", "price_sgd", "stock", "is_active"]
     search_fields = ["name", "description"]
+
+    def get_changelist_form(self, request: HttpRequest, **kwargs) -> type[forms.ModelForm]:
+        return super().get_changelist_form(request, form=ProductListForm, **kwargs)
 
 
 class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 0
-    readonly_fields = ["product", "quantity", "unit_price"]
+    fields = ["product", "quantity", "unit_price_with_currency"]
+    readonly_fields = fields
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[OrderItem]:
+        # Each unit price is shown in its order's currency.
+        return super().get_queryset(request).select_related("order")
+
+    @admin.display(description=_("Unit price"))
+    def unit_price_with_currency(self, item: OrderItem) -> str | None:
+        # The inline's blank row has no price.
+        if item.unit_price is None:
+            return None
+        return with_currency(item.unit_price, item.order.currency)
 
 
 class PaymentInlineForm(forms.ModelForm):
     """Lets staff clear needs_refund when no refund is due, and never set it.
 
-    A refund made in PayMongo's dashboard is recorded from Payments instead, which clears the flag as well.
+    A refund made in the provider's dashboard is recorded from Payments instead, which clears the flag as well.
 
     Decided from the value the page was rendered with, which the page posts back beside the box, so a
-    flag that a late payment set while the page was open is never cleared by a Save that didn't show it.
+    flag that a late payment set while the page was open is never cleared by a Save that didn't show it. Nor is
+    one set again for something new, or on a payment confirmed as paid since: the page posts back what the payment
+    was flagged for and its status, too.
     """
+
+    # What the payment was flagged for, and its status, when the page was rendered. Never saved.
+    flagged_for_shown = forms.CharField(widget=forms.HiddenInput, required=False)
+    status_shown = forms.CharField(widget=forms.HiddenInput, required=False)
 
     class Meta:
         model = Payment
@@ -71,6 +118,8 @@ class PaymentInlineForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         field = self.fields["needs_refund"]
         field.show_hidden_initial = True
+        self.fields["flagged_for_shown"].initial = self.instance.flagged_for
+        self.fields["status_shown"].initial = self.instance.status
         # Read before validation copies the posted value onto the instance.
         self.flagged_now = self.instance.needs_refund
         if self.is_bound:
@@ -78,25 +127,42 @@ class PaymentInlineForm(forms.ModelForm):
             # whose hidden copy is drawn disabled along with the box. Both read as rendered unticked.
             rendered = self.data.get(self.add_initial_prefix("needs_refund"))
             self.rendered_ticked = rendered == "True"
+            self.rendered_flagged_for = self.data.get(self.add_prefix("flagged_for_shown"), "")
+            # A page rendered before this field was posted could only show the flag on a paid payment.
+            self.rendered_paid = self.data.get(self.add_prefix("status_shown"), "paid") == Payment.Status.PAID
         else:
             self.rendered_ticked = self.instance.needs_refund
+            self.rendered_flagged_for = self.instance.flagged_for
+            self.rendered_paid = self.instance.status == Payment.Status.PAID
         # A disabled field ignores what is posted, so staff can clear the flag but never set it.
         field.disabled = not self.rendered_ticked
 
     def has_changed(self) -> bool:
-        """True only when saving clears the flag: rendered ticked, posted unticked, and still set at load.
+        """True only when saving clears the flag: rendered ticked, posted unticked, and still set as it was shown.
 
         So the formset doesn't save a payment it would only overwrite, and the admin log records no change
         that wasn't made.
         """
-        return self.rendered_ticked and not self["needs_refund"].data and self.flagged_now
+        return (
+            self.rendered_ticked
+            and not self["needs_refund"].data
+            and self.flagged_now
+            and self.rendered_flagged_for == self.instance.flagged_for
+            and self.rendered_paid == (self.instance.status == Payment.Status.PAID)
+        )
 
     def save(self, commit: bool = True) -> Payment:
         # Writes the flag alone, and only if it is still set. The instance was loaded before any payment that
         # lands meanwhile, so saving it would write its stale fields back. There is nothing to defer for
         # commit=False.
         if self.has_changed():
-            Payment.objects.filter(pk=self.instance.pk, needs_refund=True).update(needs_refund=False)
+            paid = Q(status=Payment.Status.PAID)
+            Payment.objects.filter(
+                paid if self.rendered_paid else ~paid,
+                pk=self.instance.pk,
+                needs_refund=True,
+                flagged_for=self.rendered_flagged_for,
+            ).update(needs_refund=False)
         return self.instance
 
 
@@ -112,6 +178,7 @@ class PaymentInline(admin.TabularInline):
     extra = 0
     can_delete = False
     fields = [
+        "provider",
         "session_id",
         "mode",
         "status",
@@ -124,7 +191,18 @@ class PaymentInline(admin.TabularInline):
         "created_at",
         "paid_at",
     ]
-    readonly_fields = [name for name in fields if name != "needs_refund"]
+    readonly_fields = [name for name in fields if name != "needs_refund"] + ["received"]
+
+    def get_fields(self, request: HttpRequest, obj: Order | None = None) -> list[str]:
+        fields = [*self.fields, "flagged_for_shown", "status_shown"]
+        # PayMongo's client doesn't report what a payment took, so PHP orders have nothing to show here.
+        if obj is not None and obj.currency == Order.Currency.SGD:
+            fields.insert(fields.index("currency") + 1, "received")
+        return fields
+
+    @admin.display(description=_("Received"))
+    def received(self, payment: Payment) -> str:
+        return received_money(payment)
 
     def has_add_permission(self, request: HttpRequest, obj: Order | None = None) -> bool:
         return False
@@ -139,7 +217,7 @@ class PaymentInline(admin.TabularInline):
 class NeedsRefundFilter(admin.SimpleListFilter):
     """Orders holding money that came in after they stopped being pending, or that staff cancelled once paid.
 
-    Refund these from PayMongo's dashboard, then mark the payment refunded in Payments, which clears the flag.
+    Refund these from the provider's dashboard, then mark the payment refunded in Payments, which clears the flag.
     Unticking Needs refund on the order instead says that no refund is due.
     """
 
@@ -214,16 +292,24 @@ class OrderStatusForm(forms.ModelForm):
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
     form = OrderStatusForm
-    list_display = ["id", "user", "ordered_items", "order_total", "status", "payment_mode", "created_at"]
-    list_filter = ["status", PaymentModeFilter, NeedsRefundFilter]
+    list_display = ["id", "user", "ordered_items", "order_total", "currency", "status", "payment_mode", "created_at"]
+    list_filter = ["status", "currency", PaymentModeFilter, NeedsRefundFilter]
     list_editable = ["status"]
     inlines = [OrderItemInline, PaymentInline]
     fieldsets = [
         (None, {"fields": ["user", "status"]}),
         (_("Shipping address"), {"fields": SHIPPING_FIELDS}),
     ]
-    # The address is a copy taken at checkout, and stays as it was.
-    readonly_fields = SHIPPING_FIELDS
+    # The address is a copy taken at checkout, and stays as it was. The currency was set then too.
+    readonly_fields = [*SHIPPING_FIELDS, "currency", "order_total"]
+
+    def get_fieldsets(self, request: HttpRequest, obj: Order | None = None) -> list:
+        fieldsets = super().get_fieldsets(request, obj)
+        # An order being added has no total to show.
+        if obj is None:
+            return fieldsets
+        (name, options), *others = fieldsets
+        return [(name, options | {"fields": [*options["fields"], "currency", "order_total"]}), *others]
 
     def get_changelist_form(self, request: HttpRequest, **kwargs) -> type[forms.ModelForm]:
         # The default builds a plain ModelForm, not self.form.
@@ -236,7 +322,8 @@ class OrderAdmin(admin.ModelAdmin):
         transaction begins. A status staff didn't change keeps the one in the database. A changed one is refused
         if the order's status moved since the page was rendered, and pending is still refused for an order that is
         cancelled, shipped or has a paid payment. Cancelling flags the order's unrefunded paid payments for a refund,
-        and leaving cancelled with a payment still flagged warns staff. The order's stock moves with its status.
+        and leaving cancelled with a payment still flagged warns staff. So does cancelling with a HitPay request open.
+        The order's stock moves with its status.
         """
         if not change:
             super().save_model(request, obj, form, change)
@@ -273,17 +360,9 @@ class OrderAdmin(admin.ModelAdmin):
                     f"Order #{obj.pk} has a paid payment, so its status was left as {current.get_status_display()}.",
                 )
             elif obj.status == Order.Status.CANCELLED and current.status != Order.Status.CANCELLED:
-                # Only on a real cancel. A payment marked refunded in Payments has had its money returned already.
-                flagged = Payment.objects.filter(
-                    order_id=obj.pk, status=Payment.Status.PAID, needs_refund=False, refunded_at__isnull=True
-                ).update(needs_refund=True)
-                if flagged:
-                    self.message_user(
-                        request,
-                        f"Order #{obj.pk} has a paid payment, now marked as needing a refund. "
-                        "Refund it from PayMongo's dashboard, then mark it refunded in Payments.",
-                        messages.WARNING,
-                    )
+                # Only on a real cancel.
+                for warning in flag_money(current):
+                    self.message_user(request, warning, messages.WARNING)
             if obj.status != current.status:
                 self.move_stock_with_status(request, obj, current)
             if (
@@ -373,8 +452,8 @@ class OrderAdmin(admin.ModelAdmin):
         )
 
     @admin.display(description=_("Total"))
-    def order_total(self, order: Order) -> Decimal:
-        return order.total
+    def order_total(self, order: Order) -> str:
+        return with_currency(order.total, order.currency)
 
     @admin.display(description=_("Payment mode"))
     def payment_mode(self, order: Order) -> str:

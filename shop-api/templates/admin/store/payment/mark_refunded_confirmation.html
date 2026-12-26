@@ -23,15 +23,21 @@ admin/delete_selected_confirmation.html. Re-check against Django's copy when upg
 {% endblock %}
 
 {% block content %}
-<p>{% translate "Only do this once you have refunded the whole amount in PayMongo's dashboard. The shop doesn't send refunds, and this can't be undone here." %}</p>
+{% if sole_provider %}
+<p>{% blocktranslate %}Only do this once you have refunded the whole amount in {{ sole_provider }}'s dashboard. The shop doesn't send refunds, and this can't be undone here.{% endblocktranslate %}</p>
+{% else %}
+<p>{% translate "Only do this once you have refunded the whole amount of each payment in its provider's dashboard. The shop doesn't send refunds, and this can't be undone here." %}</p>
+{% endif %}
 <h2>{% translate "Will be marked as refunded" %}</h2>
 <ul>
 {% for payment in markable %}
     <li><a href="{% url 'admin:store_order_change' payment.order_id %}">{% blocktranslate with order=payment.order_id %}Order #{{ order }}{% endblocktranslate %}</a> ({{ payment.order.get_status_display }})
-    · {{ payment.amount|floatformat:"2g" }} {{ payment.currency }}
+    · {% if payment.money_differs %}{% include "admin/store/payment/_received_money.html" %}{% else %}{{ payment.amount|floatformat:"2g" }} {{ payment.currency }}{% endif %}
     · {{ payment.get_mode_display }}
     {% if payment.method %}· {{ payment.get_method_display }}{% endif %}
-    {% if payment.provider_payment_id %}· {{ payment.provider_payment_id }}{% endif %}</li>
+    {% if payment.provider_payment_id %}· {{ payment.provider_payment_id }}{% endif %}
+    {% if payment.status != "paid" %}· {% blocktranslate with request=payment.session_id %}not confirmed as paid, payment request {{ request }}{% endblocktranslate %}{% endif %}
+    {% if not sole_provider %}· {{ payment.get_provider_display }}{% endif %}</li>
 {% endfor %}
 </ul>
 {% if skipped %}
@@ -39,7 +45,7 @@ admin/delete_selected_confirmation.html. Re-check against Django's copy when upg
 <ul>
 {% for payment in skipped %}
     <li><a href="{% url 'admin:store_order_change' payment.order_id %}">{% blocktranslate with order=payment.order_id %}Order #{{ order }}{% endblocktranslate %}</a>
-    · {{ payment.amount|floatformat:"2g" }} {{ payment.currency }}
+    · {% if payment.money_differs %}{% include "admin/store/payment/_received_money.html" %}{% else %}{{ payment.amount|floatformat:"2g" }} {{ payment.currency }}{% endif %}
     {# Only a paid payment is ever refunded, so a payment with no refund date is one that was never paid. #}
     {% if payment.refunded_at %}
     · {% blocktranslate with date=payment.refunded_at|date:"DATETIME_FORMAT" %}already refunded on {{ date }}{% endblocktranslate %}

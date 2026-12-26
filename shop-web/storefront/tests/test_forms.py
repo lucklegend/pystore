@@ -222,7 +222,7 @@ class ProductFormTests(SimpleTestCase):
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(
             form.to_payload(),
-            {"name": "Kettle", "category": 1, "description": "Boils", "price": "30.5", "stock": 4,
+            {"name": "Kettle", "category": 1, "description": "Boils", "price": "30.5", "price_sgd": None, "stock": 4,
              "image_url": "https://example.com/k.png", "is_active": True},
         )
 

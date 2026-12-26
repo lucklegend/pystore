@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% load shop_format %}
 {% block title %}Orders · Offsure Shop{% endblock %}
+{% block shipping_picker %}{% endblock %}
 {% block content %}
   <h1>{% if shop_user.is_staff %}All orders{% else %}Your orders{% endif %}</h1>
   {% if orders %}
@@ -21,7 +22,7 @@
                   </form>
                 {% endif %}
               </td>
-              <td class="num">{{ order.total|money }}</td>
+              <td class="num">{{ order.total|money:order.currency }}</td>
             </tr>
           {% endfor %}
         </tbody>

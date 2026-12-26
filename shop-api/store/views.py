@@ -1,4 +1,3 @@
-from django.conf import settings
 from django.db.models import ProtectedError, QuerySet
 from django_countries import countries
 from rest_framework import filters, mixins, permissions, status, viewsets
@@ -9,8 +8,16 @@ from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .addresses import create_address, delete_address, update_address
+from .currency import SUPPORTED, currency_for_country
 from .models import Category, DeliveryAddress, Order, Product
-from .payments import check_payment, get_gateway, minimum_order_total, payments_enabled, start_payment
+from .payments import (
+    check_payment,
+    get_gateway,
+    minimum_order_total,
+    payments_enabled,
+    provider_for,
+    start_payment,
+)
 from .permissions import IsStaffOrReadOnly
 from .serializers import (
     CategorySerializer,
@@ -93,29 +100,44 @@ class ProductViewSet(viewsets.ModelViewSet):
 
 
 class PaymentTermsView(APIView):
-    """Whether payment is on, and the smallest order it allows: {enabled, currency, minimum_total}."""
+    """Whether payment is on, and the smallest order it allows, per currency.
+
+    `currencies` maps each currency's code to {enabled, currency, minimum_total}. The same three keys at the
+    top level are PHP's.
+    """
 
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request) -> Response:
-        minimum_total = minimum_order_total()
-        return Response(
-            {
-                "enabled": payments_enabled(),
-                "currency": settings.SHOP_CURRENCY,
-                # A string, as prices are: JSON would otherwise carry the Decimal as a float.
-                "minimum_total": None if minimum_total is None else f"{minimum_total:.2f}",
-            }
-        )
+        currencies = {currency.value: self.terms_in(currency) for currency in SUPPORTED}
+        return Response({**self.terms_in(Order.Currency.PHP), "currencies": currencies})
+
+    def terms_in(self, currency: Order.Currency) -> dict[str, bool | str | None]:
+        minimum_total = minimum_order_total(currency)
+        return {
+            "enabled": payments_enabled(currency),
+            "currency": currency.value,
+            # A string, as prices are: JSON would otherwise carry the Decimal as a float.
+            "minimum_total": None if minimum_total is None else f"{minimum_total:.2f}",
+        }
 
 
 class CountryListView(APIView):
-    """ISO 3166-1 countries for the address forms, sorted by name: [{code, name}, ...]."""
+    """ISO 3166-1 countries for the address forms, sorted by name: [{code, name, currency}, ...].
+
+    `currency` is what an order shipped there is in while that currency is on in the payment terms. While it is
+    off, the order is in PHP.
+    """
 
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request) -> Response:
-        return Response([{"code": country.code, "name": country.name} for country in countries])
+        return Response(
+            [
+                {"code": country.code, "name": country.name, "currency": currency_for_country(country.code).value}
+                for country in countries
+            ]
+        )
 
 
 class DeliveryAddressViewSet(viewsets.ModelViewSet):
@@ -175,23 +197,30 @@ class OrderViewSet(
         serializer.is_valid(raise_exception=True)
         lines = [(line["product"], line["quantity"]) for line in serializer.validated_data["items"]]
         # While payment is on, an order too small to be paid online can't be placed.
-        minimum_total = minimum_order_total()
         order = place_order(
-            request.user, lines, serializer.validated_data.get("delivery_address"), minimum_total=minimum_total
+            request.user,
+            lines,
+            serializer.validated_data.get("delivery_address"),
+            minimum_total=minimum_order_total,
+            sgd_enabled=payments_enabled(Order.Currency.SGD),
+            expected_currency=serializer.validated_data.get("expected_currency"),
+            expected_total=serializer.validated_data.get("expected_total"),
         )
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request: Request, pk: str | None = None) -> Response:
-        order = cancel_order(self.get_object(), get_gateway())
+        order = self.get_object()
+        order = cancel_order(order, get_gateway(provider_for(order.currency)))
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data)
 
     @action(detail=True, methods=["post"], throttle_classes=[ScopedRateThrottle])
     def pay(self, request: Request, pk: str | None = None) -> Response:
         """Start paying for the caller's own pending order: {"checkout_url"} to send the shopper to."""
-        checkout_url = start_payment(self.get_object(), request.user, get_gateway())
+        order = self.get_object()
+        checkout_url = start_payment(order, request.user, get_gateway(provider_for(order.currency)))
         return Response({"checkout_url": checkout_url}, status=status.HTTP_201_CREATED)
 
     @action(
@@ -202,8 +231,8 @@ class OrderViewSet(
         throttle_classes=[ScopedRateThrottle],
     )
     def payment_check(self, request: Request, pk: str | None = None) -> Response:
-        """Ask PayMongo about the order's unpaid sessions, record the answers, and return the order."""
+        """Ask the payment provider about the order's unpaid sessions, record the answers, and return the order."""
         order = self.get_object()
-        check_payment(order, get_gateway())
+        check_payment(order, get_gateway(provider_for(order.currency)))
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data)

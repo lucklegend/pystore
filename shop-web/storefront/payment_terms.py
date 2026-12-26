@@ -1,4 +1,4 @@
-"""Whether payment is on and the smallest order it accepts, read from shop-api.
+"""Whether payment is on and the smallest order it accepts, per currency, read from shop-api.
 
 shop-api owns the rule, so shop-web keeps no copy of the amount. Payment turns on or off only
 when shop-api restarts, so a successful answer is cached for CMS_CACHE_SECONDS. A failure is
@@ -19,13 +19,25 @@ PAYMENT_TERMS_CACHE_KEY = "shop-api:payment-terms"
 
 
 @dataclass(frozen=True)
-class PaymentTerms:
+class CurrencyTerms:
     enabled: bool
     minimum_total: Decimal | None
 
 
-def parse_terms(payload: object) -> PaymentTerms | None:
-    """The contract's shape as PaymentTerms, or None when the payload isn't that shape."""
+CURRENCY_OFF = CurrencyTerms(False, None)
+
+
+@dataclass(frozen=True)
+class PaymentTerms:
+    """PHP's terms, with SGD's beside them."""
+
+    enabled: bool
+    minimum_total: Decimal | None
+    sgd: CurrencyTerms = CURRENCY_OFF
+
+
+def _parse_currency_terms(payload: object) -> CurrencyTerms | None:
+    """One currency's {enabled, minimum_total}, or None when the payload isn't that shape."""
     if not isinstance(payload, dict) or "minimum_total" not in payload:
         return None
     enabled = payload.get("enabled")
@@ -33,12 +45,25 @@ def parse_terms(payload: object) -> PaymentTerms | None:
     if not isinstance(enabled, bool) or not (minimum is None or isinstance(minimum, str)):
         return None
     if minimum is None:
-        return PaymentTerms(enabled, None)
+        return CurrencyTerms(enabled, None)
     try:
         value = Decimal(minimum)
     except InvalidOperation:
         return None
-    return PaymentTerms(enabled, value) if value.is_finite() else None
+    return CurrencyTerms(enabled, value) if value.is_finite() else None
+
+
+def parse_terms(payload: object) -> PaymentTerms | None:
+    """The contract's shape as PaymentTerms, or None when the payload isn't that shape.
+
+    PHP is read from the top level. SGD is off unless `currencies` carries well-formed terms for it.
+    """
+    php = _parse_currency_terms(payload)
+    if php is None:
+        return None
+    currencies = payload.get("currencies")
+    sgd = _parse_currency_terms(currencies.get("SGD")) if isinstance(currencies, dict) else None
+    return PaymentTerms(php.enabled, php.minimum_total, sgd or CURRENCY_OFF)
 
 
 def payment_terms(
@@ -59,3 +84,8 @@ def payment_terms(
     if terms is not None:
         cache.set(PAYMENT_TERMS_CACHE_KEY, payload, settings.CMS_CACHE_SECONDS if ttl is None else ttl)
     return terms
+
+
+def forget_payment_terms(cache: BaseCache = default_cache) -> None:
+    """Drop the cached answer, so the next request asks shop-api again."""
+    cache.delete(PAYMENT_TERMS_CACHE_KEY)

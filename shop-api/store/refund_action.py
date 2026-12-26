@@ -1,6 +1,6 @@
 """The Payments list's "Mark selected payments as refunded" action, and who may use it.
 
-Staff refund a payment from PayMongo's dashboard, then record it here. The shop sends no refunds.
+Staff refund a payment from its provider's dashboard, then record it here. The shop sends no refunds.
 """
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
@@ -44,7 +44,8 @@ def mark_refunded_action(
     markable = []
     skipped = []
     for payment in queryset.select_related("order"):
-        if payment.status == Payment.Status.PAID and payment.refunded_at is None:
+        holds_money = payment.status == Payment.Status.PAID or payment.needs_refund
+        if holds_money and payment.refunded_at is None:
             markable.append(payment)
         else:
             skipped.append(payment)
@@ -59,6 +60,7 @@ def mark_refunded_action(
         )
         return None
     count = len(markable)
+    providers = {payment.get_provider_display() for payment in markable}
     context = {
         **modeladmin.admin_site.each_context(request),
         "title": ngettext("Mark %(count)d payment as refunded", "Mark %(count)d payments as refunded", count)
@@ -66,6 +68,8 @@ def mark_refunded_action(
         "subtitle": None,
         "opts": modeladmin.opts,
         "markable": markable,
+        # Empty when the payments are with both providers, and each row then names its own.
+        "sole_provider": providers.pop() if len(providers) == 1 else "",
         "skipped": skipped,
         "action_checkbox_name": ACTION_CHECKBOX_NAME,
         "confirm_url": first_page_url(request),
@@ -89,8 +93,8 @@ def first_page_url(request: HttpRequest) -> str:
 def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest) -> None:
     """Mark the confirmed payments refunded, log each, and tell staff what happened.
 
-    Only the payments the confirmation page posted are marked: those staff saw listed as paid. mark_refunded marks
-    whatever is paid when it takes the lock, so a payment paid after the page loaded must never reach it. The
+    Only the payments the confirmation page posted are marked: those staff saw listed. mark_refunded marks
+    whatever is paid or flagged when it takes the lock, so a payment paid after the page loaded must never reach it. The
     action's own queryset isn't used: it is the whole filtered list when select_across is posted, and it loses a
     confirmed payment that stopped matching the list's filters while the page was open. mark_refunded checks each
     payment again under lock, so one refunded since the page loaded is skipped.
@@ -100,7 +104,9 @@ def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest) -> None:
     with transaction.atomic():
         marked = mark_refunded(modeladmin.get_queryset(request).filter(pk__in=posted).values_list("pk", flat=True))
         for payment in marked:
-            modeladmin.log_change(request, payment, "Marked as refunded.")
+            # Only a payment the provider never confirmed has no paid time.
+            unconfirmed = " It hadn't been confirmed as paid." if payment.paid_at is None else ""
+            modeladmin.log_change(request, payment, f"Marked as refunded.{unconfirmed}")
     if marked:
         modeladmin.message_user(
             request,

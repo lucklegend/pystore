@@ -6,6 +6,7 @@ Every staff user and every superuser sees it and may mark payments refunded, wit
 import re
 from collections.abc import Sequence
 from datetime import datetime
+from decimal import Decimal
 
 from django.contrib import admin
 from django.db.models import QuerySet
@@ -21,7 +22,7 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from .models import Order, Payment
-from .payment_report import payment_totals
+from .payment_report import payment_totals, uncounted_payments
 from .refund_action import is_payments_staff, mark_refunded_action
 
 # A whole search term such as "12" or "#12" names an order. Eighteen digits keep it inside a 64-bit integer.
@@ -30,6 +31,7 @@ ORDER_NUMBER = re.compile(r"#?(\d{1,18})")
 # The query parameters the list's own filters and date drill-down send.
 LIST_LOOKUPS = frozenset(
     {
+        "provider__exact",
         "status__exact",
         "method__exact",
         "mode__exact",
@@ -48,6 +50,18 @@ LIST_LOOKUPS = frozenset(
 def admin_datetime(value: datetime) -> str:
     """The time as the admin shows its own date-time columns, in the site's time zone."""
     return date_format(localtime(value), "DATETIME_FORMAT")
+
+
+def with_currency(amount: Decimal, currency: str) -> str:
+    """An amount with the code of the currency it is stored in, such as 1,250.00 SGD."""
+    return f"{number_format(amount, 2, force_grouping=True)} {currency}"
+
+
+def received_money(payment: Payment) -> str:
+    """What the provider says a paid payment took. Empty for one not paid, and for PayMongo's, which don't say."""
+    if payment.received_amount is not None:
+        return with_currency(payment.received_amount, payment.received_currency)
+    return gettext("Not reported") if payment.money_differs else ""
 
 
 class RefundFilter(admin.SimpleListFilter):
@@ -107,6 +121,7 @@ class PaymentAdmin(admin.ModelAdmin):
     list_display_links = ["started"]
     list_select_related = ["order__user"]
     list_filter = [
+        "provider",
         "status",
         "method",
         "mode",
@@ -117,7 +132,8 @@ class PaymentAdmin(admin.ModelAdmin):
     date_hierarchy = "paid_at"
     search_fields = ["provider_payment_id", "session_id"]
     search_help_text = _(
-        "Search by order number (12 or #12), PayMongo reference (pay_…) or checkout session (cs_…)."
+        "Search by order number (12 or #12), provider reference (PayMongo's start with pay_) or checkout session "
+        "(PayMongo's start with cs_)."
     )
     actions = [mark_refunded_action]
     # checkout_url is left out: an open session's URL lets whoever has it pay on the shopper's behalf.
@@ -129,6 +145,16 @@ class PaymentAdmin(admin.ModelAdmin):
         (_("Refund"), {"fields": ["needs_refund", "refunded_at"]}),
         (_("Checkout session"), {"fields": ["provider", "session_id", "started"]}),
     ]
+
+    def get_fieldsets(self, request: HttpRequest, obj: Payment | None = None) -> list:
+        fieldsets = super().get_fieldsets(request, obj)
+        # PayMongo's client doesn't report what a payment took.
+        if obj is None or obj.provider == Payment.Provider.PAYMONGO:
+            return fieldsets
+        (name, options), *others = fieldsets
+        fields = list(options["fields"])
+        fields.insert(fields.index("currency") + 1, "received")
+        return [(name, options | {"fields": fields}), *others]
 
     def has_module_permission(self, request: HttpRequest) -> bool:
         # Lists Payments on the admin index for staff who hold no permission in the store app.
@@ -164,12 +190,13 @@ class PaymentAdmin(admin.ModelAdmin):
         if isinstance(response, TemplateResponse) and "cl" in response.context_data:
             # The filtered and searched payments, before pagination.
             response.context_data["payment_totals"] = payment_totals(response.context_data["cl"].queryset)
+            response.context_data["uncounted_payments"] = uncounted_payments(response.context_data["cl"].queryset)
         return response
 
     def get_search_results(
         self, request: HttpRequest, queryset: QuerySet[Payment], search_term: str
     ) -> tuple[QuerySet[Payment], bool]:
-        """A whole term such as 12 or #12 finds that order's payments only. Any other searches the PayMongo ids.
+        """A whole term such as 12 or #12 finds that order's payments only. Any other searches the provider's ids.
 
         The ids are random and full of digits, so searching them for 12 too would list unrelated payments.
         """
@@ -193,7 +220,14 @@ class PaymentAdmin(admin.ModelAdmin):
 
     @admin.display(description=_("Amount"), ordering="amount")
     def amount_with_currency(self, payment: Payment) -> str:
-        return f"{number_format(payment.amount, 2, force_grouping=True)} {payment.currency}"
+        asked = with_currency(payment.amount, payment.currency)
+        if not payment.money_differs:
+            return asked
+        return format_html("{}<br>{}", asked, gettext("Received: %(money)s") % {"money": received_money(payment)})
+
+    @admin.display(description=_("Received"))
+    def received(self, payment: Payment) -> str:
+        return received_money(payment)
 
     @admin.display(description=_("Refund"), ordering="refunded_at")
     def refund(self, payment: Payment) -> str:

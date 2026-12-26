@@ -56,8 +56,8 @@ class CountryListTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIsInstance(response.data, list)
-        self.assertIn({"code": "PH", "name": "Philippines"}, response.data)
-        self.assertIn({"code": "SG", "name": "Singapore"}, response.data)
+        self.assertIn({"code": "PH", "name": "Philippines", "currency": "PHP"}, response.data)
+        self.assertIn({"code": "SG", "name": "Singapore", "currency": "SGD"}, response.data)
 
     def test_countries_are_sorted_by_name(self):
         names = [country["name"] for country in self.client.get(COUNTRIES).data]

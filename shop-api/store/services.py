@@ -1,22 +1,36 @@
 """Order placement and cancellation, kept out of the views so stock rules live in one place."""
 from collections import Counter
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Iterable, Tuple
 
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
-from .models import DeliveryAddress, Order, OrderItem, Product
+from .currency import currency_for_country, price_in
+from .models import DeliveryAddress, Order, OrderItem, Payment, Product
 from .payments import (
-    BELOW_MINIMUM,
     Gateway,
+    below_minimum,
     close_open_sessions,
     close_session,
     holds_paid_payment,
+    holds_unsettled_money,
     reachable_open_sessions,
 )
 
+NOT_CANCELLABLE = "Only pending orders can be cancelled."
+NOT_CLOSED = "We couldn't close this order's payment page, so it wasn't cancelled. Try again in a few minutes."
+
 OrderLine = Tuple[int, int]  # (product_id, quantity)
+
+
+class TotalChanged(ValidationError):
+    """The order would be in another currency, or come to another total, than the shopper was shown."""
+
+    def __init__(self) -> None:
+        # The code tells shop-web this refusal from every other 400.
+        super().__init__({"detail": "The total has changed since you last saw it.", "code": "total_changed"})
 
 
 class OrderHoldsPayment(ValidationError):
@@ -24,6 +38,13 @@ class OrderHoldsPayment(ValidationError):
 
     def __init__(self) -> None:
         super().__init__({"detail": "This order has been paid and can't be cancelled."})
+
+
+class PaymentStillOpen(ValidationError):
+    """A HitPay request of the order couldn't be closed, so it could still be paid once the order was cancelled."""
+
+    def __init__(self) -> None:
+        super().__init__({"detail": NOT_CLOSED})
 
 
 class StockShort(ValidationError):
@@ -35,12 +56,23 @@ class StockShort(ValidationError):
 
 
 def place_order(
-    user, lines: Iterable[OrderLine], address_id: int | None, *, minimum_total: Decimal | None = None
+    user,
+    lines: Iterable[OrderLine],
+    address_id: int | None,
+    *,
+    minimum_total: Callable[[Order.Currency], Decimal | None] | None = None,
+    sgd_enabled: bool = False,
+    expected_currency: str | None = None,
+    expected_total: Decimal | None = None,
 ) -> Order:
     """Create a pending order shipping to one of the user's addresses and reserve stock.
 
-    Raises ValidationError if the address is missing or not the user's, if stock runs short, or if
-    the total is under `minimum_total`, the least that can be paid online while payment is on.
+    The order is in SGD when it ships to Singapore and `sgd_enabled` is true, and in PHP otherwise.
+
+    Raises ValidationError if the address is missing or not the user's, if a product has no price in the
+    order's currency, if stock runs short, or if the total is under what `minimum_total` gives for that
+    currency, the least that can be paid online while payment is on. Raises TotalChanged if the currency or
+    the total isn't the expected one. An expectation left as None isn't checked.
     """
     quantities = Counter()
     for product_id, quantity in lines:
@@ -57,12 +89,25 @@ def place_order(
         if address is None:
             raise ValidationError({"delivery_address": ["Choose one of your delivery addresses."]})
 
+        currency = currency_for_country(address.country.code) if sgd_enabled else Order.Currency.PHP
+
         products = Product.objects.select_for_update().filter(pk__in=quantities, is_active=True)
         by_id = {product.pk: product for product in products}
 
         missing = set(quantities) - set(by_id)
         if missing:
             raise ValidationError({"items": [f"Product {pk} is not available." for pk in sorted(missing)]})
+
+        prices = {}
+        unpriced = []
+        for pk in quantities:
+            price = price_in(by_id[pk], currency)
+            if price is None:
+                unpriced.append(f"{by_id[pk].name} isn't available in Singapore.")
+            else:
+                prices[pk] = price
+        if unpriced:
+            raise ValidationError({"items": unpriced})
 
         short = [
             stock_shortage_message(by_id[pk])
@@ -72,14 +117,21 @@ def place_order(
         if short:
             raise ValidationError({"items": short})
 
-        total = sum((by_id[pk].price * quantity for pk, quantity in quantities.items()), Decimal("0.00"))
-        if minimum_total is not None and total < minimum_total:
-            raise ValidationError({"detail": BELOW_MINIMUM})
+        total = sum((prices[pk] * quantity for pk, quantity in quantities.items()), Decimal("0.00"))
+        # Before the minimum, so a shopper whose total moved is shown the new one first.
+        if (expected_currency is not None and expected_currency != currency) or (
+            expected_total is not None and expected_total != total
+        ):
+            raise TotalChanged()
 
-        order = Order.objects.create(user=user, **address.snapshot_fields())
+        minimum = None if minimum_total is None else minimum_total(currency)
+        if minimum is not None and total < minimum:
+            raise ValidationError({"detail": below_minimum(minimum, currency)})
+
+        order = Order.objects.create(user=user, currency=currency, **address.snapshot_fields())
         for pk, quantity in quantities.items():
             product = by_id[pk]
-            OrderItem.objects.create(order=order, product=product, quantity=quantity, unit_price=product.price)
+            OrderItem.objects.create(order=order, product=product, quantity=quantity, unit_price=prices[pk])
             product.stock -= quantity
             product.save(update_fields=["stock", "updated_at"])
     return order
@@ -128,6 +180,13 @@ def locked_products(order: Order) -> list[tuple[Product, int]]:
     return [(product, quantities[product.pk]) for product in products]
 
 
+def holds_open_hitpay_request(order_id: int) -> bool:
+    """Whether the order has a HitPay request not recorded as closed, which its shopper may still be able to pay."""
+    return Payment.objects.filter(
+        order_id=order_id, provider=Payment.Provider.HITPAY, status=Payment.Status.OPEN
+    ).exists()
+
+
 def cancel_order(order: Order, gateway: Gateway | None) -> Order:
     """Cancel a pending order and return the stock it holds.
 
@@ -138,21 +197,31 @@ def cancel_order(order: Order, gateway: Gateway | None) -> Order:
 
     A pending order that already holds a paid payment (put back to pending by hand) is refused with
     OrderHoldsPayment, its stock and payments untouched: neither the shopper's Cancel nor the expiry
-    job means to reverse a sale.
+    job means to reverse a sale. So is one with a payment flagged for staff that may hold money. An order with a
+    flagged HitPay payment is refused before HitPay is asked anything: a deleted request could no longer confirm
+    the payment. One with a payment in progress is refused with PaymentInProgress.
 
     Under the order lock the open sessions are read again. A Pay pressed while the first ones were
     being expired records its session under the same lock, so it is seen here, and it is closed once
     the cancel has committed. If it turns out paid, mark_paid flags it for a refund and the cancel stands.
+    That holds for PayMongo. An order with a HitPay request still open by then is refused with PaymentStillOpen,
+    whether HitPay is off, didn't answer, or the request was only just made: the next try closes it.
     """
+    if Payment.objects.filter(order_id=order.pk, provider=Payment.Provider.HITPAY, needs_refund=True).exists():
+        if Order.objects.filter(pk=order.pk, status=Order.Status.PENDING).exists():
+            raise OrderHoldsPayment()
+        raise ValidationError({"detail": NOT_CANCELLABLE})
     just_paid = close_open_sessions(order, gateway)
     with transaction.atomic():
         order = Order.objects.select_for_update().get(pk=order.pk)
         if order.status == Order.Status.PAID and just_paid:
             raise ValidationError({"detail": "This order has just been paid and can't be cancelled."})
         if order.status != Order.Status.PENDING:
-            raise ValidationError({"detail": "Only pending orders can be cancelled."})
-        if holds_paid_payment(order.pk):
+            raise ValidationError({"detail": NOT_CANCELLABLE})
+        if holds_paid_payment(order.pk) or holds_unsettled_money(order.pk):
             raise OrderHoldsPayment()
+        if holds_open_hitpay_request(order.pk):
+            raise PaymentStillOpen()
         stragglers = [] if gateway is None else list(reachable_open_sessions(order, gateway))
         move_stock(order, Order.Status.CANCELLED)
         order.status = Order.Status.CANCELLED

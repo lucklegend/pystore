@@ -6,7 +6,13 @@
   <div class="card-body">
     {% if product.category_name %}<p class="eyebrow">{{ product.category_name }}</p>{% endif %}
     <h3>{{ product.name }}</h3>
-    <p class="price">{{ product.price|money }}</p>
-    {% if product.stock == 0 %}<p class="muted small">Out of stock</p>{% endif %}
+    {% with price=product|price_in:shopper_currency %}
+      {% if price is None %}
+        <p class="muted small">Not available in Singapore</p>
+      {% else %}
+        <p class="price">{{ price|money:shopper_currency }}</p>
+        {% if product.stock == 0 %}<p class="muted small">Out of stock</p>{% endif %}
+      {% endif %}
+    {% endwith %}
   </div>
 </a>

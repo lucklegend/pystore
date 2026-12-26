@@ -4,51 +4,65 @@
 {% block content %}
   <h1>Your cart</h1>
   {% if items %}
-    <div class="table-wrap">
-      <table class="table">
-        <thead><tr><th>Product</th><th>Price</th><th>Quantity</th><th class="num">Subtotal</th><th></th></tr></thead>
-        <tbody>
-          {% for item in items %}
-            <tr>
-              <td><a href="{% url 'storefront:product_detail' item.product.id %}">{{ item.product.name }}</a></td>
-              <td>{{ item.product.price|money }}</td>
-              <td>
-                <form method="post" action="{% url 'storefront:cart_update' item.product.id %}" class="qty-form">
-                  {% csrf_token %}
-                  <input type="number" name="quantity" value="{{ item.quantity }}" min="0" max="{{ max_quantity }}" aria-label="Quantity for {{ item.product.name }}">
-                  <button class="button secondary small" type="submit">Update</button>
-                </form>
-              </td>
-              <td class="num">{{ item.subtotal|money }}</td>
-              <td>
-                <form method="post" action="{% url 'storefront:cart_remove' item.product.id %}">
-                  {% csrf_token %}<button class="link-button danger" type="submit">Remove</button>
-                </form>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-        <tfoot><tr><th colspan="3">Total</th><th class="num">{{ total|money }}</th><th></th></tr></tfoot>
-      </table>
+    <div id="cart-prices" tabindex="-1">
+      {% if currency_switched %}
+        <p class="message info">{% if cart_currency == "SGD" %}Prices are in Singapore dollars (S$) because your delivery address is in Singapore.{% else %}Prices are in Philippine pesos (₱) because your delivery address isn't in Singapore.{% endif %}</p>
+      {% endif %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Product</th><th>Price</th><th>Quantity</th><th class="num">Subtotal</th><th></th></tr></thead>
+          <tbody>
+            {% for item in items %}
+              <tr>
+                <td><a href="{% url 'storefront:product_detail' item.product.id %}">{{ item.product.name }}</a></td>
+                <td>{% if item.price is None %}<span class="muted small">Not available in Singapore</span>{% else %}{{ item.price|money:cart_currency }}{% endif %}</td>
+                <td>
+                  <form method="post" action="{% url 'storefront:cart_update' item.product.id %}" class="qty-form">
+                    {% csrf_token %}
+                    <input type="number" name="quantity" value="{{ item.quantity }}" min="0" max="{{ max_quantity }}" aria-label="Quantity for {{ item.product.name }}">
+                    <button class="button secondary small" type="submit">Update</button>
+                  </form>
+                </td>
+                <td class="num">{{ item.subtotal|money:cart_currency }}</td>
+                <td>
+                  <form method="post" action="{% url 'storefront:cart_remove' item.product.id %}">
+                    {% csrf_token %}<button class="link-button danger" type="submit">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot><tr><th colspan="3">{% if unavailable and total is not None %}Total for available items{% else %}Total{% endif %}</th><th class="num">{{ total|money:cart_currency }}</th><th></th></tr></tfoot>
+        </table>
+      </div>
     </div>
     {% if shop_user %}
       <section class="address-picker" aria-labelledby="deliver-to-heading">
-        <form id="checkout-form" method="post" action="{% url 'storefront:checkout' %}">
+        <form id="checkout-form" method="post" action="{% url 'storefront:checkout' %}"{% if mixed_currencies %} data-currency="{{ cart_currency }}"{% if blocked %} data-blocked{% endif %}{% endif %}>
           {% csrf_token %}
+          {# What this page shows. The order isn't placed if either has changed. #}
+          <input type="hidden" name="expected_currency" value="{{ cart_currency }}">
+          {% if total is not None %}<input type="hidden" name="expected_total" value="{{ total|stringformat:".2f" }}">{% endif %}
           <fieldset class="address-options">
             <legend id="deliver-to-heading">Deliver to</legend>
             {% for address in addresses %}
               <label class="address-option">
-                <input type="radio" name="delivery_address" value="{{ address.id }}" required{% if address.id == selected_address_id %} checked{% endif %}>
+                <input type="radio"{% if mixed_currencies %} data-currency="{{ address.currency }}"{% endif %} name="delivery_address" value="{{ address.id }}" required{% if address.id == selected_address_id %} checked{% endif %}>
                 <span class="address-option-body">
                   {% include "storefront/_address_heading.html" %}
                   {% include "storefront/_address.html" %}
+                  {% if mixed_currencies %}<span class="muted small">Pays in {% if address.currency == "SGD" %}S${% else %}₱{% endif %}</span>{% endif %}
                 </span>
               </label>
             {% empty %}
-              <p id="no-address-hint" class="muted">Add a delivery address to place your order.</p>
+              <p id="no-address-hint" class="muted">Add a delivery address to place your order.{% if sgd_on %} Singapore addresses pay in S$. All others pay in ₱.{% endif %}</p>
             {% endfor %}
           </fieldset>
+          {% if mixed_currencies %}
+            {# Filled by the script below while the picked address pays in the other currency. #}
+            <p id="currency-change" class="small" role="status" data-text="This address pays in {% if cart_currency == "SGD" %}₱{% else %}S${% endif %}. Press Update prices to see your new total."></p>
+            <p><button class="button secondary small" type="submit" formaction="{% url 'storefront:cart_deliver_to' %}">Update prices</button></p>
+          {% endif %}
           {% if addresses %}<p class="small"><a href="{% url 'storefront:address_list' %}">Manage addresses</a></p>{% endif %}
         </form>
         {% if can_add_address %}
@@ -68,23 +82,38 @@
         {% endif %}
       </section>
       <div class="checkout">
-        <button id="place-order" class="button" type="submit" form="checkout-form"{% if not addresses or below_minimum %} disabled{% endif %}{% if not addresses or below_minimum or payment_on %} aria-describedby="{% if not addresses %}no-address-hint {% endif %}{% if below_minimum %}min-hint {% endif %}{% if payment_on %}pay-hint{% endif %}"{% endif %}>Place order</button>
+        <button id="place-order" class="button" type="submit" form="checkout-form"{% if blocked %} disabled{% endif %}{% if blocked or payment_on %} aria-describedby="{% if not addresses %}no-address-hint {% endif %}{% if unavailable %}unavailable-hint {% endif %}{% if below_minimum %}min-hint {% endif %}{% if payment_on %}pay-hint{% endif %}"{% endif %}>Place order</button>
       </div>
-      {% if below_minimum %}<p id="min-hint" class="message warning">Orders under {{ min_payable|money }} can't be paid online.</p>{% endif %}
-      {% if payment_on %}<p id="pay-hint" class="muted small">You'll pay on PayMongo's secure page next, by card, GCash or Maya.</p>{% endif %}
+      {% include "storefront/_unavailable_hint.html" %}
+      {% if below_minimum %}<p id="min-hint" class="message warning">Orders under {{ min_payable|money:cart_currency }} can't be paid online.</p>{% endif %}
+      {% if payment_on %}<p id="pay-hint" class="muted small">You'll pay on {{ cart_currency|payment_provider }}'s secure page next{% if cart_currency == "SGD" %}. It lists the payment methods you can use.{% else %}, by card, GCash or Maya.{% endif %}</p>{% endif %}
       <script>
-        {# One press, one order: the page after Place order waits on the API and PayMongo, so a second press is easy. #}
+        {# One press, one order: the page after Place order waits on the API and the payment provider, so a second press is easy. #}
         (function () {
           var button = document.getElementById("place-order");
+          var form = document.getElementById("checkout-form");
+          var change = document.getElementById("currency-change");
           var pressed = false;
-          document.getElementById("checkout-form").addEventListener("submit", function () {
+          // No order while the picked address pays in another currency than this page shows.
+          function checkCurrency() {
+            if (!change) return;
+            var picked = form.querySelector("input[name=delivery_address]:checked");
+            var changed = picked !== null && picked.dataset.currency !== form.dataset.currency;
+            change.textContent = changed ? change.dataset.text : "";
+            button.disabled = pressed || changed || "blocked" in form.dataset;
+          }
+          form.addEventListener("submit", function () {
             pressed = true;
             button.disabled = true;
           });
-          // Back from PayMongo can restore this page from the cache with the button still disabled.
+          form.addEventListener("change", checkCurrency);
+          // Back from the payment page can restore this page from the cache with the button still disabled.
           window.addEventListener("pageshow", function (event) {
             if (event.persisted && pressed) { button.disabled = false; pressed = false; }
+            // Browsers restore a picked radio on Back.
+            checkCurrency();
           });
+          checkCurrency();
         })();
       </script>
     {% else %}
@@ -92,7 +121,8 @@
         {% csrf_token %}
         <button class="button" type="submit">Log in to check out</button>
       </form>
-      <p class="muted small">You'll choose a delivery address after you log in.</p>
+      {% include "storefront/_unavailable_hint.html" %}
+      <p class="muted small">You'll choose a delivery address after you log in.{% if sgd_on %} Singapore addresses pay in S$. All others pay in ₱.{% endif %}</p>
     {% endif %}
   {% else %}
     <section class="empty">

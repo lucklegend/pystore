@@ -201,7 +201,7 @@ class PaymentInlineTests(PaymentAdminTestCase):
             [name for name in inline.fields if name not in inline.readonly_fields], ["needs_refund"]
         )
 
-    def test_the_inline_shows_the_paymongo_reference_and_when_the_payment_was_refunded(self):
+    def test_the_inline_shows_the_provider_reference_and_when_the_payment_was_refunded(self):
         order = self.order(Order.Status.CANCELLED)
         make_payment(
             order, "cs_1", status=Payment.Status.PAID, provider_payment_id="pay_shown", refunded_at=timezone.now()
@@ -209,7 +209,7 @@ class PaymentInlineTests(PaymentAdminTestCase):
 
         response = self.client.get(f"{CHANGELIST}{order.pk}/change/")
 
-        self.assertContains(response, "PayMongo reference")
+        self.assertContains(response, "Provider reference")
         self.assertContains(response, "pay_shown")
         self.assertContains(response, "Refunded at")
         self.assertNotContains(response, "checkout.example")

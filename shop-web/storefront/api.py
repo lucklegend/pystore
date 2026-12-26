@@ -36,6 +36,11 @@ class ApiError(Exception):
         return " ".join(flatten_errors(self.data)) or f"Request failed ({self.status})."
 
     @property
+    def code(self) -> str | None:
+        """What shop-api calls this refusal, where it gives it a name."""
+        return self.data.get("code") if isinstance(self.data, dict) else None
+
+    @property
     def is_throttled(self) -> bool:
         return self.status == 429
 
@@ -187,9 +192,22 @@ class ShopApi:
     def get_order(self, order_id: int) -> dict:
         return self._request("GET", f"orders/{order_id}/")
 
-    def create_order(self, lines: Mapping[int, int], address_id: int) -> dict:
+    def create_order(
+        self,
+        lines: Mapping[int, int],
+        address_id: int,
+        *,
+        expected_currency: str | None = None,
+        expected_total: str | None = None,
+    ) -> dict:
+        """Place the order. A 400 with the code total_changed means it no longer matches what was expected."""
         items = [{"product": product_id, "quantity": quantity} for product_id, quantity in lines.items()]
-        return self._request("POST", "orders/", json={"items": items, "delivery_address": address_id})
+        payload = {"items": items, "delivery_address": address_id}
+        if expected_currency is not None:
+            payload["expected_currency"] = expected_currency
+        if expected_total is not None:
+            payload["expected_total"] = expected_total
+        return self._request("POST", "orders/", json=payload)
 
     def cancel_order(self, order_id: int) -> dict:
         return self._request("POST", f"orders/{order_id}/cancel/")

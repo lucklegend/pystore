@@ -3,13 +3,15 @@
   <section class="card payment-card" aria-labelledby="payment-heading">
     <div class="card-body">
       <h2 id="payment-heading">Payment</h2>
-      {% if order.status == "cancelled" and payment.status == "paid" and not payment.refunded_at %}
+      {% if refund_due %}
         <p class="message warning">This order was cancelled, and we'll refund your payment.</p>
       {% endif %}
+      {# Nothing to add to the warning when the payment isn't recorded as paid: there is no method or time to show. #}
+      {% if not refund_due or payment.status == "paid" %}
       <p class="payment-summary">
         {% if order.status == "pending" %}
           {% if settled %}
-            We've received your payment. We're checking this order and will update it soon.
+            {% if payment.status == "paid" %}We've received your payment. We're checking this order and will update it soon.{% else %}We're checking a payment for this order and will update it soon.{% endif %}
           {% elif overdue %}
             Not paid. The time to pay ran out at {{ order.pay_by|local_datetime }}, so this order will be cancelled shortly.
           {% else %}
@@ -26,9 +28,10 @@
           Paid.
         {% endif %}
       </p>
+      {% endif %}
       {% if payment.status == "paid" and payment.provider_payment_id %}
         <p class="small muted payment-reference">
-          {% if order.status == "pending" and payment.refunded_at %}Your last payment was refunded on {{ payment.refunded_at|local_datetime }}. {% endif %}PayMongo reference: <span class="reference">{{ payment.provider_payment_id }}</span>
+          {% if order.status == "pending" and payment.refunded_at %}Your last payment was refunded on {{ payment.refunded_at|local_datetime }}. {% endif %}{{ order.currency|payment_provider }} reference: <span class="reference">{{ payment.provider_payment_id }}</span>
         </p>
       {% endif %}
       {% if order.status == "pending" and payment.status == "open" %}
@@ -38,7 +41,7 @@
         <form class="pay-form" method="post" action="{% url 'storefront:order_pay' order.id %}">
           {% csrf_token %}
           <button class="button" type="submit" aria-describedby="pay-hint">Pay now</button>
-          <p id="pay-hint" class="muted small">You'll pay {{ order.total|money }} on PayMongo's secure page, by card, GCash or Maya.</p>
+          <p id="pay-hint" class="muted small">You'll pay {{ order.total|money:order.currency }} on {{ order.currency|payment_provider }}'s secure page{% if order.currency == "SGD" %}. It lists the payment methods you can use.{% else %}, by card, GCash or Maya.{% endif %}</p>
         </form>
       {% endif %}
     </div>

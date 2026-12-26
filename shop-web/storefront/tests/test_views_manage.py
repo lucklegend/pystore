@@ -64,8 +64,8 @@ class ManageProductsTests(StorefrontTestCase):
         response = self.client.post("/shop/manage/products/new/", form_data())
 
         self.api.create_product.assert_called_once_with(
-            {"name": "Kettle", "category": 1, "description": "", "price": "30.00", "stock": 4, "image_url": "",
-             "is_active": True}
+            {"name": "Kettle", "category": 1, "description": "", "price": "30.00", "price_sgd": None, "stock": 4,
+             "image_url": "", "is_active": True}
         )
         self.assertRedirects(response, "/shop/manage/products/", fetch_redirect_response=False)
         self.assertIn("Saved Kettle.", self.messages(response))

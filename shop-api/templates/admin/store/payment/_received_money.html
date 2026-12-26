@@ -1,0 +1,1 @@
+{% load i18n %}{% if payment.received_amount is None %}{% translate "received amount not reported" %}{% else %}{% translate "received" %} {{ payment.received_amount|floatformat:"2g" }} {{ payment.received_currency }}{% endif %}, {% translate "asked for" %} {{ payment.amount|floatformat:"2g" }} {{ payment.currency }}

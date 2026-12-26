@@ -1,7 +1,7 @@
-from django.conf import settings
 from django_countries import countries
 from rest_framework import serializers
 
+from .currency import SUPPORTED, price_in
 from .models import Category, DeliveryAddress, Order, OrderItem, Payment, Product
 
 
@@ -13,6 +13,8 @@ class CategorySerializer(serializers.ModelSerializer):
 
 class ProductSerializer(serializers.ModelSerializer):
     category_name = serializers.SerializerMethodField()
+    # The price in every currency, null where the product isn't sold in it. `price` is the PHP one.
+    prices = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -21,6 +23,8 @@ class ProductSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "price",
+            "price_sgd",
+            "prices",
             "stock",
             "image_url",
             "is_active",
@@ -33,6 +37,11 @@ class ProductSerializer(serializers.ModelSerializer):
 
     def get_category_name(self, product: Product) -> str | None:
         return product.category.name if product.category else None
+
+    def get_prices(self, product: Product) -> dict[str, str | None]:
+        prices = {currency.value: price_in(product, currency) for currency in SUPPORTED}
+        # Strings, as `price` is.
+        return {code: None if price is None else f"{price:.2f}" for code, price in prices.items()}
 
 
 class DeliveryAddressSerializer(serializers.ModelSerializer):
@@ -95,24 +104,27 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class PaymentSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
-        fields = ["status", "method", "paid_at", "provider_payment_id", "refunded_at"]
+        fields = ["status", "method", "paid_at", "provider_payment_id", "needs_refund", "refunded_at"]
 
 
 def payment_rank(payment: Payment, order: Order) -> int:
     """Which payment the order shows: the lowest rank wins.
 
     0 paid and unrefunded, the one that paid the order (after a double press, over a flagged second payment);
-    1 paid, unrefunded and flagged for a refund; 2 an open session, only while the order is pending, so a
-    new session beats a refunded payment there but a cancelled order still reports its refund; 3 paid and
-    refunded; 4 anything else.
+    1 paid, unrefunded and flagged for a refund; 2 flagged without being confirmed paid, unless the order is
+    paid or shipped, since it stops a pending order from being paid; 3 an open session, only while the order is
+    pending, so a new session beats a refunded payment there but a cancelled order still reports its refund;
+    4 paid and refunded; 5 anything else.
     """
     if payment.status == Payment.Status.PAID:
         if payment.refunded_at is not None:
-            return 3
+            return 4
         return 1 if payment.needs_refund else 0
-    if payment.status == Payment.Status.OPEN and order.status == Order.Status.PENDING:
+    if payment.needs_refund and order.status in (Order.Status.PENDING, Order.Status.CANCELLED):
         return 2
-    return 4
+    if payment.status == Payment.Status.OPEN and order.status == Order.Status.PENDING:
+        return 3
+    return 5
 
 
 class OrderSerializer(serializers.ModelSerializer):
@@ -121,7 +133,6 @@ class OrderSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
     # The frozen copy from checkout, or null on orders placed before addresses existed.
     shipping_address = serializers.DictField(read_only=True)
-    currency = serializers.SerializerMethodField()
     # Null unless the order is pending.
     pay_by = serializers.DateTimeField(read_only=True)
     # The newest checkout session's outcome, or null if payment was never started.
@@ -142,9 +153,6 @@ class OrderSerializer(serializers.ModelSerializer):
             "payment",
         ]
 
-    def get_currency(self, order: Order) -> str:
-        return settings.SHOP_CURRENCY
-
     def get_payment(self, order: Order) -> dict | None:
         # The payment that matters most to the shopper, ranked by payment_rank; min() keeps the first of
         # a tie, and the payments come newest first, so a tie goes to the newest. all() so the
@@ -163,3 +171,6 @@ class OrderCreateSerializer(serializers.Serializer):
     # A plain id, not a related field: place_order checks ownership and gives a missing id and
     # another user's id the same error, so the response can't tell which ids exist.
     delivery_address = serializers.IntegerField(min_value=1, required=False)
+    # What the shopper was shown. place_order refuses the order if either no longer holds.
+    expected_currency = serializers.ChoiceField(choices=Order.Currency.choices, required=False)
+    expected_total = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)

@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-from decimal import Decimal
 from urllib.parse import urlsplit
 
 from django.contrib import messages
@@ -9,17 +8,19 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from ..api import ApiError
-from ..cart import MAX_QUANTITY, Cart
+from ..cart import Cart
+from ..cart_page import DELIVERY_ADDRESS_KEY, cart_context
 from ..countries import country_choices
+from ..currency import price_in, shopper_currency
 from ..decorators import login_redirect, shop_login_required
-from ..forms import MAX_ADDRESSES, AddressForm, AddToCartForm, apply_api_errors, new_address_initial
-from ..payment_terms import payment_terms
+from ..forms import AddressForm, AddToCartForm, apply_api_errors
+from ..payment_terms import forget_payment_terms
 from ..session import sign_out
 from ..templatetags.shop_format import parse_instant
 
-# The address picked on the cart this visit, by an inline add or a checkout that bounced.
-DELIVERY_ADDRESS_KEY = "delivery_address"
-
+PRICES_CHANGED = (
+    "Your order wasn't placed because the prices changed. Check the new total, then press Place order again."
+)
 PAYMENT_START_FAILED = "We couldn't start payment just now. Please try again later."
 PAYMENT_ATTEMPTS_THROTTLED = "Too many payment attempts in a short time. Wait a minute, then try again."
 PAYMENT_CHECKS_THROTTLED = "Too many payment checks in a short time. Wait a minute, then check again."
@@ -62,15 +63,33 @@ def holds_paid_payment(order: dict) -> bool:
     return payment.get("status") == "paid" and not payment.get("refunded_at")
 
 
+def is_being_checked(order: dict) -> bool:
+    """A pending order with a payment that may have taken money, which the provider couldn't confirm. Staff check it."""
+    payment = order["payment"] or {}
+    return order["status"] == "pending" and payment.get("status") != "paid" and bool(payment.get("needs_refund"))
+
+
+def is_refund_due(order: dict) -> bool:
+    """A cancelled order that took money, not yet recorded as refunded.
+
+    A payment can be flagged needs_refund without being paid: its money arrived after its page was closed.
+    """
+    payment = order["payment"] or {}
+    if order["status"] != "cancelled" or payment.get("refunded_at"):
+        return False
+    return payment.get("status") == "paid" or bool(payment.get("needs_refund"))
+
+
 def payment_state(order: dict, shop_user: dict, now: datetime) -> dict:
     """Whether this shopper can pay the order now. The template can't compare pay_by with the clock.
 
-    `settled` is a pending order that already holds a paid payment: it is neither payable nor cancellable.
+    `settled` is a pending order that already holds a paid payment, or one staff are checking: it is neither
+    payable nor cancellable.
     """
     pay_by = parse_instant(order["pay_by"])
     overdue = order["status"] == "pending" and pay_by is not None and pay_by <= now
     own = order["username"] == shop_user["username"]
-    settled = order["status"] == "pending" and holds_paid_payment(order)
+    settled = order["status"] == "pending" and (holds_paid_payment(order) or is_being_checked(order))
     payable = order["status"] == "pending" and own and not overdue and not settled
     return {"overdue": overdue, "payable": payable, "settled": settled}
 
@@ -108,7 +127,8 @@ def product_list(request: HttpRequest) -> HttpResponse:
 
 def product_detail(request: HttpRequest, product_id: int) -> HttpResponse:
     product = request.shop_api.get_product(product_id)
-    return render(request, "storefront/product_detail.html", {"product": product, "form": AddToCartForm()})
+    context = {"product": product, "price": price_in(product, shopper_currency(request)), "form": AddToCartForm()}
+    return render(request, "storefront/product_detail.html", context)
 
 
 @require_POST
@@ -116,6 +136,9 @@ def cart_add(request: HttpRequest, product_id: int) -> HttpResponse:
     form = AddToCartForm(request.POST)
     if form.is_valid():
         product = request.shop_api.get_product(product_id)
+        if price_in(product, shopper_currency(request)) is None:
+            messages.error(request, f"{product['name']} isn't available in Singapore, so it wasn't added to your cart.")
+            return redirect("storefront:product_detail", product_id=product_id)
         Cart(request.session).add(product_id, form.cleaned_data["quantity"])
         messages.success(request, f"Added {product['name']} to your cart.")
     else:
@@ -141,68 +164,6 @@ def parse_page(raw: str) -> int:
     """Return the requested page number, or 1 if it isn't a positive whole number."""
     page = parse_whole_number(raw)
     return page if page else 1
-
-
-def preselected_address_id(addresses: list[dict], picked: int | None) -> int | None:
-    """This visit's pick while it is still listed, else the default, else the newest address.
-
-    The API lists the default first and the rest newest-updated first.
-    """
-    if any(address["id"] == picked for address in addresses):
-        return picked
-    default = next((address for address in addresses if address["is_default"]), None)
-    if default is not None:
-        return default["id"]
-    return addresses[0]["id"] if addresses else None
-
-
-def cart_context(request: HttpRequest, address_form: AddressForm | None = None) -> dict:
-    """The cart page's context. address_form is a bound form to show again after a failed inline add."""
-    cart = Cart(request.session)
-    lines = cart.lines
-    items = []
-    if lines:
-        ids = ",".join(str(pk) for pk in lines)
-        products = request.shop_api.list_products({"ids": ids, "page_size": 100})["results"]
-        available = {product["id"]: product for product in products}
-        if set(lines) - set(available):
-            cart.keep_only(set(available))
-            messages.warning(request, "Some items are no longer available and were removed from your cart.")
-        for product_id, quantity in cart.lines.items():
-            product = available[product_id]
-            items.append({"product": product, "quantity": quantity, "subtotal": Decimal(product["price"]) * quantity})
-    total = sum((item["subtotal"] for item in items), Decimal("0.00"))
-    context = {
-        "items": items,
-        "total": total,
-        "max_quantity": MAX_QUANTITY,
-        "min_payable": None,
-        "below_minimum": False,
-        "payment_on": True,
-    }
-
-    # Only a logged-in shopper with something to order picks an address.
-    if request.shop_user and items:
-        # None: shop-api couldn't say. Assume payment is on with no minimum; shop-api still enforces its own.
-        terms = payment_terms(request.public_api)
-        if terms is not None:
-            context.update(
-                min_payable=terms.minimum_total,
-                below_minimum=terms.minimum_total is not None and total < terms.minimum_total,
-                payment_on=terms.enabled,
-            )
-        addresses = request.shop_api.list_addresses()
-        if address_form is None:
-            initial = new_address_initial(addresses, request.shop_user.get("full_name", ""))
-            address_form = AddressForm(initial=initial, countries=country_choices(request.public_api))
-        context.update(
-            addresses=addresses,
-            selected_address_id=preselected_address_id(addresses, request.session.get(DELIVERY_ADDRESS_KEY)),
-            address_form=address_form,
-            can_add_address=len(addresses) < MAX_ADDRESSES,
-            max_addresses=MAX_ADDRESSES,
-        )
-    return context
 
 
 def cart_detail(request: HttpRequest) -> HttpResponse:
@@ -234,7 +195,9 @@ def cart_address_add(request: HttpRequest) -> HttpResponse:
     first_error = next((name for name in form.errors if name in form.fields and name != "label"), None)
     if first_error:
         form.fields[first_error].widget.attrs["autofocus"] = True
-    return render(request, "storefront/cart.html", cart_context(request, address_form=form))
+    # This URL takes no GET, so the "Shipping to" picker goes back to the cart's own.
+    context = {**cart_context(request, address_form=form), "shipping_next": reverse("storefront:cart")}
+    return render(request, "storefront/cart.html", context)
 
 
 @require_POST
@@ -267,12 +230,19 @@ def checkout(request: HttpRequest) -> HttpResponse:
         return redirect("storefront:cart")
     # Kept so the cart still shows this address picked if the API turns the order down.
     request.session[DELIVERY_ADDRESS_KEY] = address_id
+    # What the page showed. shop-api refuses the order if either no longer holds.
+    shown = {name: request.POST[name] for name in ("expected_currency", "expected_total") if request.POST.get(name)}
     try:
-        order = request.shop_api.create_order(cart.lines, address_id)
+        order = request.shop_api.create_order(cart.lines, address_id, **shown)
     except ApiError as error:
         if error.status != 400:
             raise
-        messages.error(request, error.message)
+        if error.code == "total_changed":
+            # The cached terms may be what the page got wrong, so the cart is drawn again from fresh ones.
+            forget_payment_terms()
+            messages.warning(request, PRICES_CHANGED)
+        else:
+            messages.error(request, error.message)
         return redirect("storefront:cart")
     cart.clear()
     request.session.pop(DELIVERY_ADDRESS_KEY, None)
@@ -311,7 +281,11 @@ def order_detail(request: HttpRequest, order_id: int) -> HttpResponse:
     return render(
         request,
         "storefront/order_detail.html",
-        {"order": order, **payment_state(order, request.shop_user, datetime.now(timezone.utc))},
+        {
+            "order": order,
+            "refund_due": is_refund_due(order),
+            **payment_state(order, request.shop_user, datetime.now(timezone.utc)),
+        },
     )
 
 
@@ -364,13 +338,15 @@ def payment_return_message(order: dict, left_the_page: bool) -> tuple[int, str]:
     if order["status"] == "cancelled":
         if (order["payment"] or {}).get("refunded_at"):
             return messages.INFO, f"Order #{order_id} was cancelled, and your payment has been refunded."
-        if holds_paid_payment(order):
+        if is_refund_due(order):
             return messages.WARNING, f"Order #{order_id} was cancelled, and we'll refund your payment."
         return messages.INFO, f"Order #{order_id} was cancelled, so there's nothing to pay."
     if holds_paid_payment(order):
         return messages.INFO, (
             f"We've received your payment for order #{order_id}. We're checking the order and will update it soon."
         )
+    if is_being_checked(order):
+        return messages.INFO, f"We're checking a payment for order #{order_id} and will update it soon."
     if left_the_page:
         return messages.INFO, f"You left the payment page. Order #{order_id} is still waiting for payment."
     return messages.INFO, (
