@@ -3,9 +3,8 @@
 No provider is asked: the cancel goes through whatever state its payments are in, so staff finish the job in the
 provider's dashboard.
 """
-from .gateway import ORDER_CANCELLED
+from .gateway import ORDER_CANCELLED, second_payment_ids
 from .models import Order, Payment
-from .payments import holds_paid_payment
 from .services import holds_open_hitpay_request
 
 
@@ -14,7 +13,7 @@ def flag_money(order: Order) -> list[str]:
 
     `order` still has the status it is leaving. The caller holds its lock.
     """
-    warnings = []
+    warnings = second_payment_warnings(order)
     # A payment marked refunded in Payments has had its money returned already.
     unflagged = Payment.objects.filter(
         order_id=order.pk, status=Payment.Status.PAID, needs_refund=False, refunded_at__isnull=True
@@ -27,7 +26,7 @@ def flag_money(order: Order) -> list[str]:
             f"Order #{order.pk} has a paid payment, now marked as needing a refund. "
             f"Refund it from {paid.get_provider_display()}'s dashboard, then mark it refunded in Payments."
         )
-    elif order.status != Order.Status.PENDING:
+    if order.status != Order.Status.PENDING:
         warnings += flag_accepted_money(order)
     if holds_open_hitpay_request(order.pk):
         warnings.append(
@@ -39,14 +38,29 @@ def flag_money(order: Order) -> list[str]:
     return warnings
 
 
-def flag_accepted_money(order: Order) -> list[str]:
-    """Flag the unconfirmed payment behind an order staff marked paid by hand, now that they are cancelling it.
+def second_payment_warnings(order: Order) -> list[str]:
+    """Say that a payment already flagged for a second one is now due back as well.
 
-    They cleared its flag, which may have been because its money had arrived. Nothing else records that. A refunded
-    payment says nothing about it, so only one still holding its money is taken for what paid the order.
+    Its flag is set already, so nothing else tells staff that cancelling makes the order's own payment a refund too.
     """
-    if holds_paid_payment(order.pk):
-        return []
+    flagged = Payment.objects.filter(
+        order_id=order.pk, status=Payment.Status.PAID, needs_refund=True, refunded_at__isnull=True
+    )
+    return [
+        f"Order #{order.pk} has a payment that was already marked as needing a refund, for a second payment on the same "
+        f"request. Now that the order is cancelled, refund both from {payment.get_provider_display()}'s dashboard, "
+        "then mark the payment refunded in Payments."
+        for payment in flagged
+        if second_payment_ids(payment, payment.flagged_for.split())
+    ]
+
+
+def flag_accepted_money(order: Order) -> list[str]:
+    """Flag the unconfirmed payments whose flag staff had cleared, now that they are cancelling the order.
+
+    They may have cleared it because the money had arrived. Nothing else records that, so it holds whatever else is on
+    the order: another paid payment doesn't mean this one took nothing.
+    """
     payments = Payment.objects.select_for_update().filter(order_id=order.pk)
     cleared = [payment for payment in payments if payment.cleared_by_staff]
     if not cleared:

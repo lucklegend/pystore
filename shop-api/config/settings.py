@@ -257,6 +257,8 @@ REST_FRAMEWORK = {
         "addresses": "30/min",
         "account": "30/min",
         "payments": "30/min",
+        # Its own allowance, so cancelling never uses up the one for paying.
+        "cancel": "10/min",
         "payment_webhook": "120/min",
     },
     # Trusted proxies in front of shop-api. With 0, throttles key on REMOTE_ADDR and ignore

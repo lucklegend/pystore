@@ -279,7 +279,7 @@ class Payment(models.Model):
     # the provider couldn't confirm: staff look it up there, then refund it and record that, or clear the flag on the
     # order's page if no refund is due. Then only something new sets it again: see flagged_for.
     needs_refund = models.BooleanField(default=False)
-    # What needs_refund has been set for on an unconfirmed payment, space-separated: the provider's ids of payments that
+    # What needs_refund has been set for on an unconfirmed payment, or for a second payment on a paid one, space-separated: the provider's ids of payments that
     # took money, or one of store.gateway's own words. Kept once staff clear the flag, so the same thing never sets it again and
     # anything new does.
     flagged_for = models.TextField(blank=True, default="", editable=False)

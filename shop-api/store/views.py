@@ -180,7 +180,7 @@ class OrderViewSet(
     """Orders. Customers see their own; staff see all."""
 
     permission_classes = [permissions.IsAuthenticated]
-    # Per user, on the pay and payment/check actions only, which name ScopedRateThrottle themselves.
+    # Per user, on the pay and payment/check actions, which name ScopedRateThrottle themselves. Cancel has its own scope.
     throttle_scope = "payments"
 
     def get_queryset(self) -> QuerySet[Order]:
@@ -209,8 +209,9 @@ class OrderViewSet(
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
-    @action(detail=True, methods=["post"])
+    @action(detail=True, methods=["post"], throttle_classes=[ScopedRateThrottle], throttle_scope="cancel")
     def cancel(self, request: Request, pk: str | None = None) -> Response:
+        """Cancel a pending order. Throttled, since a refused cancel can be repeated and each try may call HitPay."""
         order = self.get_object()
         order = cancel_order(order, get_gateway(provider_for(order.currency)))
         order = self.get_queryset().get(pk=order.pk)

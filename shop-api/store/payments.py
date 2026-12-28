@@ -34,6 +34,7 @@ from .gateway import (
     end_session,
     flag_for_staff,
     retrieve,
+    second_payment_ids,
 )
 from .hitpay import HitPayClient
 from .hitpay import MINIMUM_AMOUNT as HITPAY_MINIMUM_AMOUNT
@@ -418,7 +419,8 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
     Money that reaches an order no longer pending (cancelled while the PayMongo page was open, or
     already paid through another session), or still pending but already holding another unrefunded paid
     payment (staff put a paid order back to pending), stays recorded, with needs_refund set for staff to act on.
-    So does money that isn't what this payment asked for. The order's status is then left alone.
+    So does money that isn't what this payment asked for. The order's status is then left alone. A payment still
+    flagged for a second payment stays flagged, though it pays the order.
     Locks the order, then the payment, so a webhook and a return check landing together record it once.
     Returns True if this call marked the order paid.
     """
@@ -445,8 +447,9 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
         if order_paid:
             order.status = Order.Status.PAID
             order.save(update_fields=["status"])
-        # Clears a flag set while this payment was unconfirmed.
-        current.needs_refund = not (order_paid or accepted)
+        # A flag set while this payment was unconfirmed is cleared, unless it also names another payment.
+        second_payment = current.needs_refund and bool(second_payment_ids(current, current.flagged_for.split()))
+        current.needs_refund = second_payment or not (order_paid or accepted)
         current.save()
     if not money_matches:
         logger.error(

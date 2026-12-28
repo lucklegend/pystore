@@ -23,6 +23,7 @@ PRICES_CHANGED = (
 )
 PAYMENT_START_FAILED = "We couldn't start payment just now. Please try again later."
 PAYMENT_ATTEMPTS_THROTTLED = "Too many payment attempts in a short time. Wait a minute, then try again."
+CANCEL_THROTTLED = "Too many tries to cancel in a short time. Wait a minute, then try again."
 PAYMENT_CHECKS_THROTTLED = "Too many payment checks in a short time. Wait a minute, then check again."
 PAYMENT_CHECK_FAILED = (
     "We couldn't check your payment just now. If you've paid, it will show on this page once it's confirmed."
@@ -298,9 +299,9 @@ def order_cancel(request: HttpRequest, order_id: int) -> HttpResponse:
     except ApiError as error:
         if error.status == 401:
             return session_expired(request, order_id)
-        if error.status != 400:
+        if error.status != 400 and not error.is_throttled:
             raise
-        messages.error(request, error.message)
+        messages.error(request, CANCEL_THROTTLED if error.is_throttled else error.message)
     else:
         messages.success(request, f"Order #{order_id} was cancelled.")
     return redirect("storefront:order_detail", order_id=order_id)

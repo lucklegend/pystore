@@ -4,11 +4,13 @@ An answer that can't be had now is PaymentUnavailable. One that never will be is
 left as it was either way. store.payments records the answers these functions return.
 """
 import logging
+from collections.abc import Iterable
 from typing import Protocol
 
 from django.db import transaction
 from rest_framework.exceptions import APIException
 
+from .hitpay import UNLISTED
 from .models import Payment
 from .paymongo import Checkout, GatewayError, NoAnswer, SessionGone, SessionState, SessionUnclear
 
@@ -19,6 +21,8 @@ GATEWAY_FAILED = "The payment service didn't respond."
 UNKNOWN_TO_PROVIDER = "unknown"
 # In Payment.flagged_for, a payment staff had cleared, flagged again because they cancelled its order.
 ORDER_CANCELLED = "cancelled"
+# What Payment.flagged_for can hold beside the provider's payment ids.
+NOT_PAYMENT_IDS = frozenset({UNKNOWN_TO_PROVIDER, ORDER_CANCELLED, UNLISTED})
 
 
 class Gateway(Protocol):
@@ -112,6 +116,36 @@ def flag_for_staff(payment: Payment, reason: str, evidence: frozenset[str]) -> b
         current.save(update_fields=["flagged_for", "needs_refund"])
     logger.error("Payment %s of order %s needs staff: %s", payment.pk, payment.order_id, reason)
     return True
+
+
+def second_payment_ids(payment: Payment, ids: Iterable[str]) -> frozenset[str]:
+    """Which of these name a payment other than the one recorded on `payment`."""
+    return frozenset(ids) - NOT_PAYMENT_IDS - {payment.provider_payment_id}
+
+
+def flag_second_payment(payment: Payment, ids: frozenset[str]) -> None:
+    """Flag a payment recorded paid, refunded or not, if `ids` name money taken beside it.
+
+    Does nothing to a payment not recorded paid, which is flag_for_staff's. An id is only ever flagged once, so staff
+    who have cleared the flag aren't asked about the same money again.
+    """
+    with transaction.atomic():
+        current = Payment.objects.select_for_update().get(pk=payment.pk)
+        if current.status != Payment.Status.PAID:
+            return
+        known = frozenset(current.flagged_for.split())
+        new = second_payment_ids(current, ids) - known
+        if not new:
+            return
+        current.flagged_for = " ".join(sorted(known | new))
+        current.needs_refund = True
+        current.save(update_fields=["flagged_for", "needs_refund"])
+    logger.error(
+        "Payment %s of order %s needs staff: its session took another payment, %s",
+        payment.pk,
+        payment.order_id,
+        ", ".join(sorted(new)),
+    )
 
 
 def end_session(payment: Payment, gateway: Gateway) -> SessionState:

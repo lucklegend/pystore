@@ -42,6 +42,10 @@ STUCK_OPEN = (
     f"{FAILED}: its HitPay payment request still can't be closed, long after its time to pay. It wasn't cancelled. "
     "Look the request up in HitPay's dashboard, then set the order's status in /admin/."
 )
+STUCK_UNCHECKED = (
+    "HitPay still can't be asked about its payment, long after its time to pay. It wasn't cancelled. "
+    "Check shop-api's HitPay key, and look the payment up in HitPay's dashboard."
+)
 # What a run without this provider is missing, and how to give it one.
 KEYLESS = {
     Payment.Provider.PAYMONGO: "no PayMongo secret key. Set PAYMONGO_SECRET_KEY in shop-api/.env.",
@@ -61,9 +65,9 @@ def expire_unpaid_orders(
     An order's unpaid sessions, open or recorded expired, are checked first: one found paid
     is marked paid, not cancelled, and one that can't be checked is left for the next run rather than
     risk cancelling money already taken. With its provider off, that leaves an order with an open session
-    pending. So does a payment in progress, which is reported as an error past IN_PROGRESS_LIMIT, and a HitPay one that
-    may still land. cancel_order then expires the open sessions and returns the stock, or leaves the order
-    pending if a HitPay request can't be closed, with the same limit. An order that fails in any
+    pending. So does a payment in progress, or one HitPay can't be asked about, either of which is reported as an error
+    past IN_PROGRESS_LIMIT, and a HitPay one that may still land. cancel_order then expires the open sessions and
+    returns the stock, or leaves the order pending if a HitPay request can't be closed, with the same limit. An order that fails in any
     other way is reported and passed by, so the rest still run. A dry run changes and contacts nothing.
     """
     now = now or timezone.now()
@@ -95,6 +99,13 @@ def may_be_paid_late(order: Order, now: datetime, window: timedelta = LATE_PAYME
     return requests.filter(created_at__gt=now - window).exists()
 
 
+def is_stuck_at_hitpay(order: Order, now: datetime) -> bool:
+    """Whether an SGD order has waited on HitPay past IN_PROGRESS_LIMIT, so staff must be told."""
+    return provider_for(order.currency) == Payment.Provider.HITPAY and not may_be_paid_late(
+        order, now, IN_PROGRESS_LIMIT
+    )
+
+
 def in_progress_outcome(order: Order, now: datetime) -> str:
     """What to say of an order with a payment in progress. It is never cancelled, however long that lasts."""
     return IN_PROGRESS if may_be_paid_late(order, now, IN_PROGRESS_LIMIT) else STUCK_IN_PROGRESS
@@ -111,6 +122,9 @@ def expire(order: Order, gateway: Gateway | None, now: datetime) -> str:
         return f"{FAILED}: {error.detail} It wasn't cancelled."
     except PaymentUnavailable as error:
         # The detail says why: payment is off, the provider didn't answer, or a test key can't see a live payment.
+        # With payment off, the run already fails for the missing key.
+        if gateway is not None and is_stuck_at_hitpay(order, now):
+            return f"{FAILED}: {error.detail} {STUCK_UNCHECKED}"
         return f"{LEFT_PENDING}: {error.detail}"
     order.refresh_from_db()
     if order.status == Order.Status.PAID:

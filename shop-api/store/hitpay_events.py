@@ -2,9 +2,18 @@
 
 PayMongo's paid event only asks, which is store.payments.confirm_session.
 """
-from .gateway import GATEWAY_FAILED, Gateway, PaymentNeedsStaff, PaymentUnavailable, flag_for_staff, retrieve
+from .gateway import (
+    GATEWAY_FAILED,
+    Gateway,
+    PaymentNeedsStaff,
+    PaymentUnavailable,
+    flag_for_staff,
+    flag_second_payment,
+    retrieve,
+)
 from .hitpay import CompletedRequest
-from .payments import record_session, unpaid_payment
+from .models import Payment
+from .payments import record_session
 
 
 def confirm_completed(request: CompletedRequest, gateway: Gateway) -> None:
@@ -15,10 +24,22 @@ def confirm_completed(request: CompletedRequest, gateway: Gateway) -> None:
     webhook answers 503 and HitPay may send the event again. The flag is set even then, as it may not
     (Unverified), and mark_paid clears it if the payment proves good. Safe to repeat: once staff have cleared the
     flag, only an event that names other payments sets it again.
+
+    A payment already recorded paid isn't asked about, but is flagged if the event names another payment on it.
     """
-    payment = unpaid_payment(request.id, gateway)
+    payment = Payment.objects.filter(provider=gateway.provider, session_id=request.id).first()
     if payment is None:
         return
+    try:
+        if payment.status != Payment.Status.PAID:
+            settle(payment, request, gateway)
+    finally:
+        # Also when settling failed: another request may have recorded the payment paid meanwhile.
+        flag_second_payment(payment, request.payment_ids)
+
+
+def settle(payment: Payment, request: CompletedRequest, gateway: Gateway) -> None:
+    """Ask HitPay about a payment not recorded paid, and flag it for staff unless it proves paid."""
     try:
         state = retrieve(payment, gateway)
     except PaymentNeedsStaff:
