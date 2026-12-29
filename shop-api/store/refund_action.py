@@ -14,8 +14,13 @@ from django.template.response import TemplateResponse
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
+from .gateway import names_new_money, reported_payment_ids
 from .models import Order, Payment
 from .payments import holds_paid_payment, mark_refunded
+
+
+# Before a payment's id, the confirmation page's field for what the payment was flagged for when it was shown.
+FLAGGED_FOR_SHOWN = "flagged_for_shown_"
 
 
 def is_payments_staff(user: AbstractUser | AnonymousUser) -> bool:
@@ -68,6 +73,13 @@ def mark_refunded_action(
         "subtitle": None,
         "opts": modeladmin.opts,
         "markable": markable,
+        # Marking one of these records every payment on it as refunded, so staff see them all by name.
+        "several": [
+            {"payment": payment, "ids": ", ".join(sorted(ids))}
+            for payment in markable
+            if len(ids := reported_payment_ids(payment)) > 1
+        ],
+        "flagged_for_shown": FLAGGED_FOR_SHOWN,
         # Empty when the payments are with both providers, and each row then names its own.
         "sole_provider": providers.pop() if len(providers) == 1 else "",
         "skipped": skipped,
@@ -97,12 +109,20 @@ def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest) -> None:
     whatever is paid or flagged when it takes the lock, so a payment paid after the page loaded must never reach it. The
     action's own queryset isn't used: it is the whole filtered list when select_across is posted, and it loses a
     confirmed payment that stopped matching the list's filters while the page was open. mark_refunded checks each
-    payment again under lock, so one refunded since the page loaded is skipped.
+    payment again under lock, so one refunded since the page loaded is skipped, and so is one flagged for more money.
     """
     posted = set(request.POST.getlist(ACTION_CHECKBOX_NAME))
     # A refund is never recorded without its history entry: it can't be undone here, and the entry is its record.
     with transaction.atomic():
-        marked = mark_refunded(modeladmin.get_queryset(request).filter(pk__in=posted).values_list("pk", flat=True))
+        confirmed = modeladmin.get_queryset(request).filter(pk__in=posted)
+        # Missing from a page rendered before this was posted, which then reads as showing no flag.
+        shown = {pk: request.POST.get(f"{FLAGGED_FOR_SHOWN}{pk}", "") for pk in confirmed.values_list("pk", flat=True)}
+        marked = mark_refunded(shown, shown=shown)
+        more_money = [
+            payment
+            for payment in confirmed.filter(refunded_at__isnull=True)
+            if names_new_money(payment, shown.get(payment.pk, ""))
+        ]
         for payment in marked:
             # Only a payment the provider never confirmed has no paid time.
             unconfirmed = " It hadn't been confirmed as paid." if payment.paid_at is None else ""
@@ -114,8 +134,18 @@ def record_refunds(modeladmin: admin.ModelAdmin, request: HttpRequest) -> None:
             % {"count": len(marked)},
             messages.SUCCESS,
         )
+    for payment in more_money:
+        modeladmin.message_user(
+            request,
+            gettext(
+                "The payment of order #%(order)d wasn't marked as refunded: %(provider)s reported more money on it "
+                "while the page was open. Look it up in %(provider)s's dashboard, then try again."
+            )
+            % {"order": payment.order_id, "provider": payment.get_provider_display()},
+            messages.WARNING,
+        )
     # Counted from what the page posted, so every payment staff confirmed is accounted for.
-    skipped = len(posted - {str(payment.pk) for payment in marked})
+    skipped = len(posted - {str(payment.pk) for payment in [*marked, *more_money]})
     if skipped:
         modeladmin.message_user(
             request,

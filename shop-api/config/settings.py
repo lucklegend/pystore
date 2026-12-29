@@ -257,7 +257,9 @@ REST_FRAMEWORK = {
         "addresses": "30/min",
         "account": "30/min",
         "payments": "30/min",
-        # Its own allowance, so cancelling never uses up the one for paying.
+        # Pay and cancel have their own allowances, so neither uses up the other's or the payment check's. Each can
+        # make several calls to HitPay, whose limit the whole shop shares.
+        "pay": "10/min",
         "cancel": "10/min",
         "payment_webhook": "120/min",
     },

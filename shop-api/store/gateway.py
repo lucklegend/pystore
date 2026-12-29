@@ -21,8 +21,12 @@ GATEWAY_FAILED = "The payment service didn't respond."
 UNKNOWN_TO_PROVIDER = "unknown"
 # In Payment.flagged_for, a payment staff had cleared, flagged again because they cancelled its order.
 ORDER_CANCELLED = "cancelled"
+# In Payment.flagged_for, a payment recorded paid whose own money is due back, not only a second payment's beside it.
+PAYMENT_DUE = "due"
+# The words that say why money is due back, rather than name money.
+REASONS = frozenset({ORDER_CANCELLED, PAYMENT_DUE})
 # What Payment.flagged_for can hold beside the provider's payment ids.
-NOT_PAYMENT_IDS = frozenset({UNKNOWN_TO_PROVIDER, ORDER_CANCELLED, UNLISTED})
+NOT_PAYMENT_IDS = REASONS | {UNKNOWN_TO_PROVIDER, UNLISTED}
 
 
 class Gateway(Protocol):
@@ -123,11 +127,39 @@ def second_payment_ids(payment: Payment, ids: Iterable[str]) -> frozenset[str]:
     return frozenset(ids) - NOT_PAYMENT_IDS - {payment.provider_payment_id}
 
 
+def reported_payment_ids(payment: Payment) -> frozenset[str]:
+    """Every payment the provider has named on this one's session, the recorded one included."""
+    return (frozenset(payment.flagged_for.split()) | {payment.provider_payment_id}) - NOT_PAYMENT_IDS - {""}
+
+
+def owes_own_refund(payment: Payment) -> bool:
+    """Whether a payment recorded paid is flagged for its own money, whatever else it is flagged for.
+
+    With no second payment named, its own money is the only thing the flag can be for.
+    """
+    if payment.status != Payment.Status.PAID or not payment.needs_refund or payment.refunded_at is not None:
+        return False
+    words = payment.flagged_for.split()
+    return PAYMENT_DUE in words or not second_payment_ids(payment, words)
+
+
+def flag_own_refund(payment: Payment) -> None:
+    """Set the flag on a payment recorded paid for its own money. The caller holds its lock, and saves it."""
+    payment.flagged_for = " ".join(sorted({*payment.flagged_for.split(), PAYMENT_DUE}))
+    payment.needs_refund = True
+
+
+def names_new_money(payment: Payment, shown: str) -> bool:
+    """Whether the payment is now flagged for money it wasn't when `shown` was its flagged_for."""
+    return bool(set(payment.flagged_for.split()) - set(shown.split()) - REASONS)
+
+
 def flag_second_payment(payment: Payment, ids: frozenset[str]) -> None:
     """Flag a payment recorded paid, refunded or not, if `ids` name money taken beside it.
 
     Does nothing to a payment not recorded paid, which is flag_for_staff's. An id is only ever flagged once, so staff
-    who have cleared the flag aren't asked about the same money again.
+    who have cleared the flag aren't asked about the same money again. Whether the payment's own money is due back as
+    well is kept in flagged_for, since the one flag now stands for both.
     """
     with transaction.atomic():
         current = Payment.objects.select_for_update().get(pk=payment.pk)
@@ -137,7 +169,9 @@ def flag_second_payment(payment: Payment, ids: frozenset[str]) -> None:
         new = second_payment_ids(current, ids) - known
         if not new:
             return
-        current.flagged_for = " ".join(sorted(known | new))
+        # Taken out too: left from a flag staff have cleared, it would say the payment's own money is due again.
+        reasons = {PAYMENT_DUE} if owes_own_refund(current) else set()
+        current.flagged_for = " ".join(sorted((known - {PAYMENT_DUE}) | new | reasons))
         current.needs_refund = True
         current.save(update_fields=["flagged_for", "needs_refund"])
     logger.error(

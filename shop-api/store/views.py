@@ -11,6 +11,7 @@ from .addresses import create_address, delete_address, update_address
 from .currency import SUPPORTED, currency_for_country
 from .models import Category, DeliveryAddress, Order, Product
 from .payments import (
+    SHOPPER_CHECK_LIMITS,
     check_payment,
     get_gateway,
     minimum_order_total,
@@ -180,7 +181,7 @@ class OrderViewSet(
     """Orders. Customers see their own; staff see all."""
 
     permission_classes = [permissions.IsAuthenticated]
-    # Per user, on the pay and payment/check actions, which name ScopedRateThrottle themselves. Cancel has its own scope.
+    # Per user, on the payment/check action, which names ScopedRateThrottle itself. Pay and cancel have their own scopes.
     throttle_scope = "payments"
 
     def get_queryset(self) -> QuerySet[Order]:
@@ -217,9 +218,12 @@ class OrderViewSet(
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data)
 
-    @action(detail=True, methods=["post"], throttle_classes=[ScopedRateThrottle])
+    @action(detail=True, methods=["post"], throttle_classes=[ScopedRateThrottle], throttle_scope="pay")
     def pay(self, request: Request, pk: str | None = None) -> Response:
-        """Start paying for the caller's own pending order: {"checkout_url"} to send the shopper to."""
+        """Start paying for the caller's own pending order: {"checkout_url"} to send the shopper to.
+
+        Throttled lower than the check: presses sent together each make a session, and all but one are then closed.
+        """
         order = self.get_object()
         checkout_url = start_payment(order, request.user, get_gateway(provider_for(order.currency)))
         return Response({"checkout_url": checkout_url}, status=status.HTTP_201_CREATED)
@@ -234,6 +238,7 @@ class OrderViewSet(
     def payment_check(self, request: Request, pk: str | None = None) -> Response:
         """Ask the payment provider about the order's unpaid sessions, record the answers, and return the order."""
         order = self.get_object()
-        check_payment(order, get_gateway(provider_for(order.currency)))
+        provider = provider_for(order.currency)
+        check_payment(order, get_gateway(provider), limit=SHOPPER_CHECK_LIMITS.get(provider))
         order = self.get_queryset().get(pk=order.pk)
         return Response(OrderSerializer(order).data)

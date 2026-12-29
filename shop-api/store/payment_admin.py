@@ -21,7 +21,7 @@ from django.utils.timezone import localtime
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from .gateway import second_payment_ids
+from .gateway import owes_own_refund, second_payment_ids
 from .models import Order, Payment
 from .payment_report import payment_totals, uncounted_payments
 from .refund_action import is_payments_staff, mark_refunded_action
@@ -236,7 +236,11 @@ class PaymentAdmin(admin.ModelAdmin):
         # first, since it flags a refunded payment again.
         second = second_payment_ids(payment, payment.flagged_for.split())
         if payment.needs_refund and payment.status == Payment.Status.PAID and second:
-            return gettext("Awaiting refund (second payment: %(ids)s)") % {"ids": ", ".join(sorted(second))}
+            ids = {"ids": ", ".join(sorted(second))}
+            if owes_own_refund(payment):
+                # Staff may have refunded the second one already, which nothing records, so they are asked to check.
+                return gettext("Awaiting refund (this payment; check second payment too: %(ids)s)") % ids
+            return gettext("Awaiting refund (second payment: %(ids)s)") % ids
         if payment.refunded_at is not None:
             return gettext("Refunded %(date)s") % {"date": admin_datetime(payment.refunded_at)}
         if payment.needs_refund:

@@ -11,7 +11,7 @@ settled by asking is flagged with needs_refund for staff, and until they clear i
 cancelled by its shopper or the expiry job. Nor can it be cancelled while HitPay reports a payment in progress.
 """
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
 
@@ -33,6 +33,8 @@ from .gateway import (
     PaymentUnknown,
     end_session,
     flag_for_staff,
+    flag_own_refund,
+    names_new_money,
     retrieve,
     second_payment_ids,
 )
@@ -53,6 +55,10 @@ logger = logging.getLogger(__name__)
 
 NOT_PENDING = "Only pending orders can be paid."
 ALREADY_PAID = "This order has already been paid."
+# How many of an order's requests a shopper's check asks HitPay about. HitPay limits the shop's calls as a whole, so
+# without this one shopper with many requests could use them up. The expiry job asks about every one, and the webhook
+# reports money on any. PayMongo's sessions are all checked.
+SHOPPER_CHECK_LIMITS = {Payment.Provider.HITPAY: 2}
 PAST_PAY_BY = "This order is past its time to pay."
 LIVE_IN_TEST_MODE = "This order has a live-mode payment, which can't be checked or closed in test mode."
 
@@ -219,8 +225,10 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
     return state.checkout_url
 
 
-def check_payment(order: Order, gateway: Gateway | None) -> bool:
-    """Ask the gateway about each of the order's unpaid sessions and record its answers. Safe to repeat.
+def check_payment(order: Order, gateway: Gateway | None, *, limit: int | None = None) -> bool:
+    """Ask the gateway about the order's unpaid sessions and record its answers. Safe to repeat.
+
+    `limit` is the most sessions to ask about, or None for every one: see sessions_to_check for which come first.
 
     Sessions already recorded expired are asked about too, so money taken on one anyway is recorded
     (and flagged for refund if the order has moved on) rather than dropped. A key can't see the other
@@ -238,7 +246,9 @@ def check_payment(order: Order, gateway: Gateway | None) -> bool:
     unsettled = None
     unknown = []
     in_progress = False
-    for payment in sessions_to_check(unpaid.filter(provider=gateway.provider, mode=gateway_mode(gateway))):
+    for payment in sessions_to_check(
+        unpaid.filter(provider=gateway.provider, mode=gateway_mode(gateway)), limit
+    ):
         try:
             state = retrieve(payment, gateway)
         except PaymentNeedsStaff as error:
@@ -268,14 +278,20 @@ def check_payment(order: Order, gateway: Gateway | None) -> bool:
     return in_progress
 
 
-def sessions_to_check(payments: QuerySet[Payment]) -> QuerySet[Payment]:
-    """Open sessions first, oldest first, then the expired ones.
+def sessions_to_check(payments: QuerySet[Payment], limit: int | None = None) -> list[Payment]:
+    """Open sessions first, oldest first, then the expired ones, of which a limit keeps the newest.
 
     After a double press the oldest open session is the one every press was given, so the one most
     likely paid is asked about before the time budget goes on sessions that were closed.
     """
     still_open = Case(When(status=Payment.Status.OPEN, then=Value(0)), default=Value(1))
-    return payments.order_by(still_open, "created_at", "pk")
+    ordered = list(payments.order_by(still_open, "created_at", "pk"))
+    if limit is None or len(ordered) <= limit:
+        return ordered
+    unended = [payment for payment in ordered if payment.status == Payment.Status.OPEN][:limit]
+    ended = [payment for payment in ordered if payment.status != Payment.Status.OPEN]
+    room = limit - len(unended)
+    return unended + (ended[-room:] if room else [])
 
 
 def confirm_session(session_id: str, gateway: Gateway) -> None:
@@ -449,7 +465,9 @@ def mark_paid(payment: Payment, state: SessionState) -> bool:
             order.save(update_fields=["status"])
         # A flag set while this payment was unconfirmed is cleared, unless it also names another payment.
         second_payment = current.needs_refund and bool(second_payment_ids(current, current.flagged_for.split()))
-        current.needs_refund = second_payment or not (order_paid or accepted)
+        current.needs_refund = second_payment
+        if not (order_paid or accepted):
+            flag_own_refund(current)
         current.save()
     if not money_matches:
         logger.error(
@@ -480,13 +498,17 @@ def is_money_asked_for(payment: Payment, state: SessionState) -> bool:
     )
 
 
-def mark_refunded(payment_ids: Iterable[int], *, now: datetime | None = None) -> list[Payment]:
+def mark_refunded(
+    payment_ids: Iterable[int], *, shown: Mapping[int, str] | None = None, now: datetime | None = None
+) -> list[Payment]:
     """Record that staff refunded these payments in full from the provider's dashboard, and clear needs_refund.
 
     Only payments not yet refunded that are paid, or flagged as holding money the provider couldn't confirm, are
     marked. The rest are skipped, and one already refunded keeps its first refunded_at. The gateway isn't asked:
     PayMongo still reports a refunded session paid. A flagged payment becomes paid, since money that was refunded had
     been taken, with no paid_at, as the shop never learned it. A repeated webhook then can't flag it again.
+    `shown` is each payment's flagged_for as staff saw it when they confirmed. One flagged for other money since is
+    skipped, as nobody has refunded that. Without `shown`, none is.
     Locks the orders, then the payments, the order mark_paid locks them in, so a refund and a late
     payment on the same order are recorded one after the other. Returns the payments it marked.
     """
@@ -497,12 +519,16 @@ def mark_refunded(payment_ids: Iterable[int], *, now: datetime | None = None) ->
         # payment paid since the caller looked still has its order locked before it is marked.
         order_ids = Payment.objects.filter(pk__in=ids).values("order_id")
         list(Order.objects.select_for_update().filter(pk__in=order_ids).order_by("pk"))
-        marked = list(
+        markable = (
             Payment.objects.select_for_update()
             .filter(Q(status=Payment.Status.PAID) | Q(needs_refund=True), pk__in=ids, refunded_at__isnull=True)
             .order_by("pk")
-            .values_list("pk", flat=True)
         )
+        marked = [
+            payment.pk
+            for payment in markable
+            if shown is None or not names_new_money(payment, shown.get(payment.pk, ""))
+        ]
         Payment.objects.filter(pk__in=marked).update(
             status=Payment.Status.PAID, refunded_at=refunded_at, needs_refund=False
         )

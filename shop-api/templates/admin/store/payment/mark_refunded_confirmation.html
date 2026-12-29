@@ -40,6 +40,15 @@ admin/delete_selected_confirmation.html. Re-check against Django's copy when upg
     {% if not sole_provider %}· {{ payment.get_provider_display }}{% endif %}</li>
 {% endfor %}
 </ul>
+{% if several %}
+<h2>{% translate "More than one payment" %}</h2>
+<p>{% translate "The provider reported more than one payment on these. Only go on once each one listed has been refunded. If you refunded only a second payment, and the order still stands, go back and untick Needs refund on the order instead." %}</p>
+<ul>
+{% for entry in several %}
+    <li>{% blocktranslate with order=entry.payment.order_id ids=entry.ids %}Order #{{ order }}: {{ ids }}{% endblocktranslate %}</li>
+{% endfor %}
+</ul>
+{% endif %}
 {% if skipped %}
 <h2>{% translate "Will be skipped" %}</h2>
 <ul>
@@ -60,6 +69,7 @@ admin/delete_selected_confirmation.html. Re-check against Django's copy when upg
 {# The payments staff are confirming, and no select_across: record_refunds marks only the ids posted here. #}
 {% for payment in markable %}
 <input type="hidden" name="{{ action_checkbox_name }}" value="{{ payment.pk|unlocalize }}">
+<input type="hidden" name="{{ flagged_for_shown }}{{ payment.pk|unlocalize }}" value="{{ payment.flagged_for }}">
 {% endfor %}
 <input type="hidden" name="action" value="mark_refunded_action">
 <input type="hidden" name="post" value="yes">
