@@ -1,4 +1,5 @@
 """How many calls to HitPay one shopper can cause: the limit covers the whole shop."""
+from dataclasses import replace
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -8,6 +9,7 @@ from rest_framework.test import APITestCase
 
 from store.management.commands.expire_unpaid_orders import expire_unpaid_orders
 from store.models import Order, Payment
+from store.payments import TOO_MANY_REQUESTS
 
 from .factories import make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
@@ -55,6 +57,56 @@ class CallLimitTests(APITestCase):
         self.client.post(check_url(order.pk))
 
         self.assertEqual(gateway.called("retrieve"), ["req_5", "req_4"])
+
+    def test_pay_now_hands_out_the_oldest_open_request_which_the_check_asks_about(self):
+        gateway = self.use(hitpay())
+        order = make_sgd_order(self.user, self.product)
+        for age in range(1, 4):
+            make_request(order, f"req_{age}", age_minutes=age)
+            gateway.add(f"req_{age}")
+
+        url = self.client.post(pay_url(order.pk)).data["checkout_url"]
+
+        self.assertEqual(url, "https://checkout.example/req_3")
+        gateway.pay("req_3")
+        gateway.sessions["req_3"] = replace(
+            gateway.sessions["req_3"], amount=order.total, currency="SGD", reference=str(order.pk)
+        )
+        self.assertEqual(self.client.post(check_url(order.pk)).data["status"], Order.Status.PAID)
+
+    def test_an_order_with_ten_hitpay_requests_gets_no_more(self):
+        gateway = self.use(hitpay())
+        order = make_sgd_order(self.user, self.product)
+        self.add_expired(order, gateway, 9, make_request)
+        self.assertEqual(self.client.post(pay_url(order.pk)).status_code, status.HTTP_201_CREATED)
+        order.payments.update(status=Payment.Status.EXPIRED)
+
+        response = self.client.post(pay_url(order.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": TOO_MANY_REQUESTS})
+        self.assertEqual(len(gateway.called("create")), 1)
+
+    def test_an_order_at_the_request_limit_is_still_handed_its_open_request(self):
+        gateway = self.use(hitpay())
+        order = make_sgd_order(self.user, self.product)
+        self.add_expired(order, gateway, 9, make_request)
+        make_request(order, "req_open")
+        gateway.add("req_open")
+
+        response = self.client.post(pay_url(order.pk))
+
+        self.assertEqual(response.data, {"checkout_url": "https://checkout.example/req_open"})
+        self.assertEqual(gateway.called("create"), [])
+
+    def test_paymongo_sessions_have_no_limit(self):
+        gateway = self.use(FakeGateway())
+        order = make_order(self.user, [(self.product, 1)])
+        self.add_expired(order, gateway, 10, make_payment)
+
+        self.assertEqual(self.client.post(pay_url(order.pk)).status_code, status.HTTP_201_CREATED)
+
+        self.assertEqual(len(gateway.called("create")), 1)
 
     def test_a_check_still_asks_paymongo_about_every_session(self):
         gateway = self.use(FakeGateway())

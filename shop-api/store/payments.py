@@ -59,6 +59,13 @@ ALREADY_PAID = "This order has already been paid."
 # without this one shopper with many requests could use them up. The expiry job asks about every one, and the webhook
 # reports money on any. PayMongo's sessions are all checked.
 SHOPPER_CHECK_LIMITS = {Payment.Provider.HITPAY: 2}
+# How many requests an order may have before Pay now makes no more, as the expiry job asks HitPay about every one.
+# Presses sent together can pass it by one batch, which the pay throttle bounds. PayMongo has no limit.
+ORDER_REQUEST_LIMITS = {Payment.Provider.HITPAY: 10}
+TOO_MANY_REQUESTS = (
+    "This order can't be paid online any more, because too many payment requests were made for it. "
+    "Cancel it, then order the items again."
+)
 PAST_PAY_BY = "This order is past its time to pay."
 LIVE_IN_TEST_MODE = "This order has a live-mode payment, which can't be checked or closed in test mode."
 
@@ -155,7 +162,8 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
         # The key can't see whether the live session was paid, so no second one is made beside it.
         raise ValidationError({"detail": LIVE_IN_TEST_MODE})
 
-    for payment in reachable_open_sessions(order, gateway):
+    # Oldest first, as a shopper's check asks about the oldest.
+    for payment in reachable_open_sessions(order, gateway).order_by("created_at", "pk"):
         state = retrieve(payment, gateway)
         if state.status == "open":
             # Even with a payment in progress: it is the same page, so nothing new can be paid beside it.
@@ -171,6 +179,12 @@ def start_payment(order: Order, user: AbstractBaseUser | AnonymousUser, gateway:
             record_session(payment, state, gateway)
         if state.status == "paid":
             raise ValidationError({"detail": NOT_PENDING})
+
+    request_limit = ORDER_REQUEST_LIMITS.get(gateway.provider)
+    if request_limit is not None:
+        made = order.payments.filter(provider=gateway.provider, mode=gateway_mode(gateway))
+        if made.count() >= request_limit:
+            raise ValidationError({"detail": TOO_MANY_REQUESTS})
 
     # Built from settings, never from the request, so a caller can't send the shopper elsewhere.
     return_url = f"{settings.STOREFRONT_URL}/shop/orders/{order.pk}/payment/"
