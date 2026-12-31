@@ -1,0 +1,131 @@
+"""The expiry job's calls to HitPay are spaced out, so they leave room under its limit for shoppers."""
+from datetime import timedelta
+from io import StringIO
+from unittest import mock
+
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from store.management.commands.expire_unpaid_orders import HITPAY_CALL_INTERVAL
+from store.models import Order, Payment
+from store.pacing import PacedGateway
+from store.paymongo import GatewayError
+
+from .factories import make_order, make_payment, make_product, make_user
+from .fake_gateway import FakeGateway
+from .test_cancel_hitpay import hitpay, make_request, make_sgd_order
+
+
+class FakeTime:
+    """A clock that only moves when told to, or slept on."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+        self.slept: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+class PacedGatewayTests(SimpleTestCase):
+    def setUp(self):
+        self.time = FakeTime()
+        self.inner = hitpay()
+        self.inner.add("req_1")
+        self.paced = PacedGateway(self.inner, 2, clock=self.time.clock, sleep=self.time.sleep)
+
+    def test_the_first_call_does_not_wait_and_later_ones_of_any_kind_do(self):
+        self.paced.retrieve_session("req_1")
+        self.assertEqual(self.time.slept, [])
+
+        self.paced.expire_session("req_1")
+        self.paced.retrieve_session("req_1")
+
+        self.assertEqual(self.time.slept, [2, 2])
+        self.assertEqual([call for call, _ in self.inner.calls], ["retrieve", "expire", "retrieve"])
+
+    def test_time_already_passed_counts_toward_the_wait(self):
+        self.paced.retrieve_session("req_1")
+        self.time.now += 1.5
+        self.paced.retrieve_session("req_1")
+        self.time.now += 60
+        self.paced.retrieve_session("req_1")
+
+        self.assertEqual(self.time.slept, [0.5])
+
+    def test_a_failed_call_counts(self):
+        self.inner.unreachable.add("req_1")
+        for _ in range(2):
+            with self.assertRaises(GatewayError):
+                self.paced.retrieve_session("req_1")
+
+        self.assertEqual(self.time.slept, [2])
+
+
+@override_settings(UNPAID_ORDER_HOURS=24)
+class PacedJobTests(TestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.product = make_product(price="100.00", stock=20)
+        self.time = FakeTime()
+        self.gateways = {Payment.Provider.HITPAY: hitpay(), Payment.Provider.PAYMONGO: FakeGateway()}
+
+    def overdue(self, order: Order, session_id: str, make, provider: Payment.Provider) -> Order:
+        make(order, session_id)
+        self.gateways[provider].add(session_id)
+        long_ago = timezone.now() - timedelta(hours=30)
+        Order.objects.filter(pk=order.pk).update(created_at=long_ago)
+        order.payments.update(created_at=long_ago)
+        return order
+
+    def run_job(self) -> str:
+        out = StringIO()
+        with (
+            mock.patch(
+                "store.management.commands.expire_unpaid_orders.get_gateway",
+                side_effect=lambda provider, budget: self.gateways[provider],
+            ),
+            mock.patch(
+                "store.management.commands.expire_unpaid_orders.PacedGateway",
+                side_effect=lambda gateway, interval: PacedGateway(
+                    gateway, interval, clock=self.time.clock, sleep=self.time.sleep
+                ),
+            ),
+        ):
+            call_command("expire_unpaid_orders", stdout=out)
+        return out.getvalue()
+
+    def test_every_hitpay_call_of_a_run_is_spaced_out(self):
+        for number in range(5):
+            self.overdue(
+                make_sgd_order(self.user, self.product), f"req_{number}", make_request, Payment.Provider.HITPAY
+            )
+
+        output = self.run_job()
+
+        self.assertEqual(output.count(": cancelled"), 5)
+        calls = len(self.gateways[Payment.Provider.HITPAY].calls)
+        self.assertEqual(calls, 15)
+        self.assertEqual(self.time.slept, [HITPAY_CALL_INTERVAL] * (calls - 1))
+
+    def test_peso_orders_neither_wait_nor_come_after_sgd_ones(self):
+        sgd = self.overdue(
+            make_sgd_order(self.user, self.product), "req_1", make_request, Payment.Provider.HITPAY
+        )
+        pesos = [
+            self.overdue(
+                make_order(self.user, [(self.product, 1)]), f"cs_{number}", make_payment, Payment.Provider.PAYMONGO
+            )
+            for number in range(2)
+        ]
+
+        output = self.run_job()
+
+        positions = [output.index(f"Order #{order.pk} ") for order in [*pesos, sgd]]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(len(self.time.slept), len(self.gateways[Payment.Provider.HITPAY].calls) - 1)

@@ -5,11 +5,13 @@ from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db.models import Case, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from store.hitpay import LATE_PAYMENT_WINDOW
 from store.models import Order, Payment
+from store.pacing import PacedGateway
 from store.payments import (
     Gateway,
     PaymentInProgress,
@@ -46,6 +48,9 @@ STUCK_UNCHECKED = (
     "HitPay still can't be asked about its payment, long after its time to pay. It wasn't cancelled. "
     "Check shop-api's HitPay key, and look the payment up in HitPay's dashboard."
 )
+# Seconds between the starts of a run's calls to HitPay: 30 a minute. HitPay takes 70 payment requests a minute from the
+# whole shop, and may count reads and deletes too, so this leaves more than half for shoppers.
+HITPAY_CALL_INTERVAL = 2
 # What a run without this provider is missing, and how to give it one.
 KEYLESS = {
     Payment.Provider.PAYMONGO: "no PayMongo secret key. Set PAYMONGO_SECRET_KEY in shop-api/.env.",
@@ -69,10 +74,13 @@ def expire_unpaid_orders(
     past IN_PROGRESS_LIMIT, and a HitPay one that may still land. cancel_order then expires the open sessions and
     returns the stock, or leaves the order pending if a HitPay request can't be closed, with the same limit. An order that fails in any
     other way is reported and passed by, so the rest still run. A dry run changes and contacts nothing.
+    SGD orders come last, since the job paces its calls to HitPay and the others needn't wait for that.
     """
     now = now or timezone.now()
     cutoff = now - timedelta(hours=settings.UNPAID_ORDER_HOURS)
-    overdue = Order.objects.filter(status=Order.Status.PENDING, created_at__lt=cutoff).order_by("pk")
+    overdue = Order.objects.filter(status=Order.Status.PENDING, created_at__lt=cutoff).order_by(
+        Case(When(currency=Order.Currency.SGD, then=Value(1)), default=Value(0)), "pk"
+    )
     for order in overdue:
         if dry_run:
             yield order, "would cancel"
@@ -162,6 +170,9 @@ class Command(BaseCommand):
     def handle(self, *args, **options) -> None:
         # No one is waiting on the run, so no time budget: each call to a provider gets the full timeout.
         gateways = {provider: get_gateway(provider, budget=None) for provider in Payment.Provider}
+        hitpay = gateways[Payment.Provider.HITPAY]
+        if hitpay is not None:
+            gateways[Payment.Provider.HITPAY] = PacedGateway(hitpay, HITPAY_CALL_INTERVAL)
         outcomes = expire_unpaid_orders(gateways, dry_run=options["dry_run"])
         count = failed = 0
         keyless = Counter()
