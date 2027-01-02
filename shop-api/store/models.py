@@ -26,7 +26,20 @@ class Product(models.Model):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     price = models.DecimalField(
-        max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("0.00"))]
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
+        verbose_name="Price (PHP)",
+    )
+    # Set by staff, never converted from the PHP price.
+    price_sgd = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.00"))],
+        verbose_name="Price (SGD)",
+        help_text="Leave blank if this product isn't sold in Singapore.",
     )
     stock = models.PositiveIntegerField(default=0)
     image_url = models.URLField(blank=True)
@@ -135,12 +148,20 @@ class Order(models.Model):
         RETURNED = "returned", "Returned"
         SHIPPED = "shipped", "Shipped"
 
+    class Currency(models.TextChoices):
+        PHP = "PHP", "PHP"
+        SGD = "SGD", "SGD"
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="orders")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     # Where the order's stock is. The status can't say: staff can set a shipped or cancelled order back to paid.
     # Written only by store.services.move_stock.
     stock_state = models.CharField(
         max_length=10, choices=StockState.choices, default=StockState.HELD, editable=False
+    )
+    # The currency of every OrderItem.unit_price and of the total. Set when the order is placed, and never changed.
+    currency = models.CharField(
+        max_length=3, choices=Currency.choices, default=Currency.PHP, editable=False
     )
     created_at = models.DateTimeField(auto_now_add=True)
     # The delivery address is copied at checkout, like OrderItem.unit_price, so editing or deleting
@@ -200,7 +221,7 @@ class OrderItem(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="order_items")
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
-    # Price is copied at checkout so later price edits don't rewrite past orders.
+    # Price is copied at checkout, in the order's currency, so later price edits don't rewrite past orders.
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
 
     def __str__(self) -> str:
@@ -220,6 +241,7 @@ class Payment(models.Model):
 
     class Provider(models.TextChoices):
         PAYMONGO = "paymongo", "PayMongo"
+        HITPAY = "hitpay", "HitPay"
 
     class Status(models.TextChoices):
         OPEN = "open", "Open"
@@ -230,6 +252,9 @@ class Payment(models.Model):
         CARD = "card", "Card"
         GCASH = "gcash", "GCash"
         PAYMAYA = "paymaya", "Maya"
+        # HitPay's own name for it. Unverified: that the shop's HitPay account can offer it, and that HitPay reports
+        # a paid one by this name.
+        PAYNOW = "paynow_online", "PayNow"
 
     class Mode(models.TextChoices):
         TEST = "test", "Test"
@@ -247,14 +272,26 @@ class Payment(models.Model):
     currency = models.CharField(max_length=3)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     method = models.CharField(max_length=20, choices=Method.choices, blank=True)
-    provider_payment_id = models.CharField(max_length=100, blank=True, verbose_name="PayMongo reference")
+    provider_payment_id = models.CharField(max_length=100, blank=True, verbose_name="Provider reference")
     # Waiting for a refund: money arrived for an order that was no longer pending, or that already held an
-    # unrefunded paid payment. Staff refund it from the provider's dashboard, and recording the refund clears it.
+    # unrefunded paid payment, or wasn't the amount asked for. Staff refund it from the provider's dashboard, and
+    # recording the refund clears it. Set on an open or expired payment, it means money may have arrived on it that
+    # the provider couldn't confirm: staff look it up there, then refund it and record that, or clear the flag on the
+    # order's page if no refund is due. Then only something new sets it again: see flagged_for.
     needs_refund = models.BooleanField(default=False)
+    # What needs_refund has been set for on an unconfirmed payment, or for a second payment on a paid one, space-separated: the provider's ids of payments that
+    # took money, or one of store.gateway's own words, which also say when a paid payment's own money is due back. Kept once staff clear the flag, so the same thing never sets it again and
+    # anything new does.
+    flagged_for = models.TextField(blank=True, default="", editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    # The money the provider says it took, which is `amount` in `currency` unless something went wrong. Blank until
+    # paid, when the provider's answer had no readable amount, and always for PayMongo, whose client doesn't report it.
+    received_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    received_currency = models.CharField(max_length=3, blank=True, default="")
     # Set when staff record that they refunded the whole payment in the provider's dashboard. A refunded
-    # payment keeps status paid, which is what the provider still reports about its session.
+    # payment keeps status paid, which is what the provider still reports about its session. One that was only flagged
+    # becomes paid then, with no paid_at.
     refunded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -262,3 +299,17 @@ class Payment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_provider_display()} {self.session_id} ({self.get_status_display()})"
+
+    @property
+    def cleared_by_staff(self) -> bool:
+        """Whether this unconfirmed payment was flagged for staff and they cleared the flag, so it is dealt with."""
+        return self.status != self.Status.PAID and self.flagged_for != "" and not self.needs_refund
+
+    @property
+    def money_differs(self) -> bool:
+        """Whether a paid payment took other money than it asked for, or its provider didn't say what it took."""
+        return (
+            self.status == self.Status.PAID
+            and self.provider != self.Provider.PAYMONGO
+            and (self.received_amount, self.received_currency) != (self.amount, self.currency)
+        )

@@ -9,6 +9,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 from config.env_file import read_env_file
+from store.hitpay import LIVE_API_URL, is_live_url, is_sendable_key
 from store.paymongo import is_live_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -18,6 +19,8 @@ DEV_SSO_CLIENT_SECRET = "dev-only-insecure-sso-secret-change-me"
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", DEV_SECRET_KEY)
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
+# Masks HITPAY_SALT on the debug error page and in error reports, which Django's own filter would show.
+DEFAULT_EXCEPTION_REPORTER_FILTER = "config.error_reports.ShopExceptionReporterFilter"
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 
 # The storefront (shop-web) and this project's own public address, for links and SSO redirects.
@@ -48,7 +51,26 @@ if not PAYMONGO_API_URL.startswith("https://"):
 # With DJANGO_DEBUG off a test key is refused unless this is 1, since anyone could then "pay" with
 # PayMongo's published test cards. Switching to a live key needs no other change.
 PAYMONGO_ALLOW_TEST_MODE = os.environ.get("PAYMONGO_ALLOW_TEST_MODE", "0") == "1"
-# Every price in the shop is in this currency, and it is the only one PayMongo charges in.
+# HitPay's keys, which turn on paying in SGD. With no API key, SGD is off and every new order is in PHP.
+HITPAY_API_KEY = _env_or_file("HITPAY_API_KEY", "")
+# The webhook endpoint's own salt, not the one shown beside the API key.
+HITPAY_SALT = _env_or_file("HITPAY_SALT", "").strip()
+# Live or sandbox: a HitPay key doesn't say which it is, so the address does. Also read from .env, so the server and
+# the scheduled job agree.
+HITPAY_API_URL = (_env_or_file("HITPAY_API_URL", "") or LIVE_API_URL).rstrip("/")
+# Every call to this URL carries the API key, so only HitPay's own two addresses are accepted.
+try:
+    _hitpay_is_live = is_live_url(HITPAY_API_URL)
+except ValueError as _error:
+    raise ImproperlyConfigured(f"HITPAY_API_URL {_error}.") from None
+if HITPAY_API_KEY and not is_sendable_key(HITPAY_API_KEY):
+    raise ImproperlyConfigured("HITPAY_API_KEY holds a space or a character that isn't plain ASCII. Copy it again.")
+if HITPAY_API_KEY and not HITPAY_SALT:
+    raise ImproperlyConfigured("HITPAY_SALT must be set when HITPAY_API_KEY is.")
+# As PAYMONGO_ALLOW_TEST_MODE, for HitPay's sandbox.
+HITPAY_ALLOW_TEST_MODE = os.environ.get("HITPAY_ALLOW_TEST_MODE", "0") == "1"
+# The shop's default currency. An order in it is paid through PayMongo, and one in SGD through HitPay
+# (store.payments.PROVIDERS).
 SHOP_CURRENCY = "PHP"
 # A pending order can be paid for this long after it was placed. Then expire_unpaid_orders cancels it
 # and returns its stock. The one source of that deadline, for both. Like the keys, also read from .env,
@@ -68,6 +90,11 @@ if not DEBUG:
         raise ImproperlyConfigured(
             "PAYMONGO_SECRET_KEY must be a live key when DJANGO_DEBUG is off. "
             "Set PAYMONGO_ALLOW_TEST_MODE=1 to run in test mode anyway."
+        )
+    if HITPAY_API_KEY and not _hitpay_is_live and not HITPAY_ALLOW_TEST_MODE:
+        raise ImproperlyConfigured(
+            f"HITPAY_API_URL must be {LIVE_API_URL}, with a live key, when DJANGO_DEBUG is off. "
+            "Set HITPAY_ALLOW_TEST_MODE=1 to run in test mode anyway."
         )
 
 # One switch for Secure and the __Host- prefix, so one can never be set without the other:
@@ -230,6 +257,10 @@ REST_FRAMEWORK = {
         "addresses": "30/min",
         "account": "30/min",
         "payments": "30/min",
+        # Pay and cancel have their own allowances, so neither uses up the other's or the payment check's. Each can
+        # make several calls to HitPay, whose limit the whole shop shares.
+        "pay": "10/min",
+        "cancel": "10/min",
         "payment_webhook": "120/min",
     },
     # Trusted proxies in front of shop-api. With 0, throttles key on REMOTE_ADDR and ignore

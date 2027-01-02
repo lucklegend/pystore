@@ -8,7 +8,7 @@ from ..decorators import shop_staff_required
 from ..forms import ProductForm, apply_api_errors
 from .shop import page_query, parse_page
 
-PRODUCT_FIELDS = ("name", "category", "description", "price", "stock", "image_url", "is_active")
+PRODUCT_FIELDS = ("name", "category", "description", "price", "price_sgd", "stock", "image_url", "is_active")
 
 
 @shop_staff_required
@@ -31,7 +31,8 @@ def manage_products(request: HttpRequest) -> HttpResponse:
 def save_product(request: HttpRequest, product: dict | None) -> HttpResponse:
     """Shared create/edit flow: product is None for create."""
     categories = request.shop_api.list_categories()
-    initial = {field: product[field] for field in PRODUCT_FIELDS} if product else None
+    # .get(): a shop-api from before SGD prices sends no price_sgd.
+    initial = {field: product.get(field) for field in PRODUCT_FIELDS} if product else None
     form = ProductForm(request.POST or None, initial=initial, categories=categories)
 
     if request.method == "POST" and form.is_valid():

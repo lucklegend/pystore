@@ -6,6 +6,7 @@ from django.test import SimpleTestCase, override_settings
 from django.test.runner import DiscoverRunner
 
 from config.runner import PaymentOffTestRunner, payment_off
+from store.models import Order, Payment
 from store.payments import get_gateway, payments_enabled
 
 
@@ -16,15 +17,19 @@ class PaymentOffTests(SimpleTestCase):
     def test_payment_is_off_in_a_test(self):
         self.assertEqual(settings.PAYMONGO_SECRET_KEY, "")
         self.assertEqual(settings.PAYMONGO_WEBHOOK_SECRET, "")
-        self.assertFalse(payments_enabled())
-        self.assertIsNone(get_gateway())
+        self.assertEqual(settings.HITPAY_API_KEY, "")
+        self.assertEqual(settings.HITPAY_SALT, "")
+        for currency in Order.Currency:
+            self.assertFalse(payments_enabled(currency))
+        for provider in Payment.Provider:
+            self.assertIsNone(get_gateway(provider))
 
     def test_the_override_beats_a_key_the_settings_hold(self):
         with override_settings(PAYMONGO_SECRET_KEY="sk_test_from_env", PAYMONGO_WEBHOOK_SECRET="whsk_x"):
             with payment_off():
                 self.assertEqual(settings.PAYMONGO_SECRET_KEY, "")
                 self.assertEqual(settings.PAYMONGO_WEBHOOK_SECRET, "")
-                self.assertIsNone(get_gateway())
+                self.assertIsNone(get_gateway(Payment.Provider.PAYMONGO))
             self.assertEqual(settings.PAYMONGO_SECRET_KEY, "sk_test_from_env")
 
     def test_the_runner_switches_it_off_for_the_run_and_restores_the_settings_after(self):

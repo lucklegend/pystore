@@ -10,10 +10,13 @@
     <div>
       {% if product.category_name %}<p class="eyebrow">{{ product.category_name }}</p>{% endif %}
       <h1>{{ product.name }}</h1>
-      <p class="price large">{{ product.price|money }}</p>
+      {% if price is not None %}<p class="price large">{{ price|money:shopper_currency }}</p>{% endif %}
       {% if product.description %}<p>{{ product.description|linebreaksbr }}</p>{% endif %}
 
-      {% if product.stock > 0 %}
+      {% if price is None %}
+        <p class="message warning">Not available in Singapore</p>
+        <p class="muted small">Shipping somewhere else? Change "Shipping to" at the top of the page.</p>
+      {% elif product.stock > 0 %}
         <p class="muted small">{{ product.stock }} in stock</p>
         <form method="post" action="{% url 'storefront:cart_add' product.id %}" class="add-to-cart">
           {% csrf_token %}

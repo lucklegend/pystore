@@ -1,0 +1,27 @@
+{% with picker=shipping_picker %}
+  {% if picker %}
+    <form class="ship-bar" method="post" action="{% url 'storefront:shipping_country' %}" aria-label="Shipping country">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ shipping_next }}">
+      <div class="container">
+        <button class="account-toggle ship-toggle" type="button" popovertarget="shipping-menu">
+          Shipping to: {{ picker.current.name }}<span class="caret" aria-hidden="true"></span>
+        </button>
+        <div id="shipping-menu" class="account-menu ship-menu" popover>
+          <ul>
+            {% for choice in picker.choices %}
+              <li>
+                {% if choice == picker.current %}
+                  <button type="submit" name="country" value="{{ choice.country }}" aria-current="true"><strong>{{ choice.label }}</strong> <span aria-hidden="true">✓</span></button>
+                {% else %}
+                  <button type="submit" name="country" value="{{ choice.country }}">{{ choice.label }}</button>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+          <p class="muted small">Other countries also pay in ₱.</p>
+        </div>
+      </div>
+    </form>
+  {% endif %}
+{% endwith %}

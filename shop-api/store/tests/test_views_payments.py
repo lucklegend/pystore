@@ -624,7 +624,7 @@ class OrderPaymentFieldTests(PaymentApiTestCase):
     def test_exposes_only_the_whitelisted_fields(self):
         make_payment(self.order, "cs_paid", status=Payment.Status.PAID, needs_refund=True, paid_at=timezone.now())
 
-        self.assertEqual(set(self.payment_field()), {"status", "method", "paid_at", "provider_payment_id", "refunded_at"})
+        self.assertEqual(set(self.payment_field()), {"status", "method", "paid_at", "provider_payment_id", "needs_refund", "refunded_at"})
 
     def test_shows_the_unflagged_paid_payment_over_a_newer_flagged_one(self):
         make_payment(self.order, "cs_first", status=Payment.Status.PAID, age_minutes=10, provider_payment_id="pay_first")

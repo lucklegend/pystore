@@ -1,0 +1,9 @@
+{% if unavailable %}
+  <p id="unavailable-hint" class="message warning">
+    {% if unavailable|length == 1 %}
+      {{ unavailable.0.product.name }} isn't available in Singapore{% if selected_address_id %}. Remove it, or choose a different delivery address.{% else %}, so it can't be sent to an address there.{% endif %}
+    {% else %}
+      {{ unavailable|length }} items in your cart aren't available in Singapore{% if selected_address_id %}. Remove them, or choose a different delivery address.{% else %}, so they can't be sent to an address there.{% endif %}
+    {% endif %}
+  </p>
+{% endif %}

@@ -4,7 +4,7 @@
 {% block result_list %}
 <section class="module payment-totals" aria-labelledby="payment-totals-heading">
   <h2 id="payment-totals-heading">{% translate "Totals for this list" %}</h2>
-  <p class="help" id="payment-totals-help">{% translate "Counts only paid payments that match the filters and search, across all pages. Test and live money are never added together. Net is received minus refunded." %}</p>
+  <p class="help" id="payment-totals-help">{% translate "Counts only paid payments that match the filters and search, across all pages. Test and live money are never added together, and neither are currencies. Net is received minus refunded." %}</p>
   {% if payment_totals %}
   <div tabindex="0" role="group" aria-labelledby="payment-totals-heading" class="payment-totals-scroll">
     <table aria-labelledby="payment-totals-heading" aria-describedby="payment-totals-help">
@@ -30,8 +30,11 @@
       </tbody>
     </table>
   </div>
-  {% else %}
+  {% elif not uncounted_payments %}
   <p class="help">{% translate "No paid payments in this list." %}</p>
+  {% endif %}
+  {% if uncounted_payments %}
+  <p class="help">{% blocktranslate count counter=uncounted_payments %}{{ counter }} paid payment isn't counted, because its provider didn't report how much it took.{% plural %}{{ counter }} paid payments aren't counted, because their provider didn't report how much they took.{% endblocktranslate %}</p>
   {% endif %}
 </section>
 {{ block.super }}

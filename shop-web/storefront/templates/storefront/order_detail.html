@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% load shop_format %}
 {% block title %}Order #{{ order.id }} · Offsure Shop{% endblock %}
+{% block shipping_picker %}{% endblock %}
 {% block content %}
   <p><a href="{% url 'storefront:order_list' %}">← All orders</a></p>
   <div class="page-head">
@@ -16,10 +17,10 @@
       <thead><tr><th>Product</th><th>Unit price</th><th>Qty</th><th class="num">Subtotal</th></tr></thead>
       <tbody>
         {% for item in order.items %}
-          <tr><td>{{ item.product_name }}</td><td>{{ item.unit_price|money }}</td><td>{{ item.quantity }}</td><td class="num">{{ item.subtotal|money }}</td></tr>
+          <tr><td>{{ item.product_name }}</td><td>{{ item.unit_price|money:order.currency }}</td><td>{{ item.quantity }}</td><td class="num">{{ item.subtotal|money:order.currency }}</td></tr>
         {% endfor %}
       </tbody>
-      <tfoot><tr><th colspan="3">Total</th><th class="num">{{ order.total|money }}</th></tr></tfoot>
+      <tfoot><tr><th colspan="3">Total</th><th class="num">{{ order.total|money:order.currency }}</th></tr></tfoot>
     </table>
   </div>
 

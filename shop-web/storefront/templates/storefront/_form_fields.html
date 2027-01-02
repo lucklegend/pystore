@@ -8,6 +8,8 @@
     {% else %}
       {{ field.label_tag }} {{ field }}
     {% endif %}
-    {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    {# The ids Django already points the field's aria-describedby at. #}
+    {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="muted small">{{ field.help_text }}</p>{% endif %}
+    {% if field.errors %}<div id="{{ field.auto_id }}_error">{% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
   </div>
 {% endfor %}

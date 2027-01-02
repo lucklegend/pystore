@@ -41,8 +41,9 @@ A logged-in shopper keeps an address book (Home, Office or Other with their own 
 - `storefront/sso.py` and `storefront/views/sso.py`: the SSO handshake.
 - `storefront/middleware.py`: attaches `request.shop_api` and `request.shop_user`, and turns unhandled API errors into a login redirect (401), a 404, or an error page.
 - `storefront/cart.py`: the session cart (product id → quantity). Prices are always re-read from the API.
-- `storefront/views/`: `account.py` (the account page at `/account/`), `auth.py`, `shop.py` (catalogue, cart, inline add of a delivery address, checkout, orders), `addresses.py` (the address book at `/account/addresses/`), `manage.py` (staff product CRUD), `sso.py`.
-- `storefront/countries.py`: the country dropdown choices. They come from shop-api's `GET /api/countries/`, cached for a day, so shop-web does not install `django-countries`. Only shop-api does, and it is the one place that list and its validation live.
+- `storefront/currency.py`: which currency a shopper sees, from the "Shipping to" choice or the delivery address. `storefront/cart_page.py` prices the cart in it. shop-web shows only PHP until shop-api says SGD is on.
+- `storefront/views/`: `account.py` (the account page at `/account/`), `auth.py`, `shop.py` (catalogue, cart, inline add of a delivery address, checkout, orders), `addresses.py` (the address book at `/account/addresses/`), `shipping.py` (the "Shipping to" picker and the cart's Update prices), `manage.py` (staff product CRUD), `sso.py`.
+- `storefront/countries.py`: the country dropdown choices and each country's currency. They come from shop-api's `GET /api/countries/`, cached for a day, so shop-web does not install `django-countries`. Only shop-api does, and it is the one place that list and its validation live.
 
 ## Configuration
 

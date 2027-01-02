@@ -75,8 +75,8 @@ class AccountMenuTests(StorefrontTestCase):
         root = self.page_for()
 
         self.assertIsNone(root.find_by_id("account-menu"))
-        self.assertEqual([node for node in root.find_all("button") if "account-toggle" in node.attrs.get("class", "")], [])
         actions = root.find_by_class("nav-actions")
+        self.assertIsNone(actions.find_by_class("account-toggle"))
         self.assertIn("Log in", labels(actions))
         self.assertIn("Sign up", labels(actions))
 
@@ -86,7 +86,7 @@ class AccountMenuTests(StorefrontTestCase):
                 root = self.page_for(user)
 
                 menu = root.find_by_id("account-menu")
-                toggle = root.find_by_class("account-toggle")
+                toggle = root.find_by_class("nav-actions").find_by_class("account-toggle")
 
                 self.assertIsNotNone(menu)
                 self.assertIn("popover", menu.attrs)

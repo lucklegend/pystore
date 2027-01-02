@@ -463,7 +463,7 @@ class CartMinimumTests(StorefrontTestCase):
         self.assertNotRegex(html, r'id="place-order"[^>]*\bdisabled\b')
         self.assertIn("PayMongo's secure page", html)
 
-    def test_terms_are_only_fetched_for_a_shopper_with_items(self):
+    def test_terms_are_fetched_once_for_any_cart_since_the_shipping_picker_needs_them(self):
         self.api.list_products.return_value = page([product(1, price="9.99", stock=50)])
         self.fill_cart({1: 1})
         self.client.get("/shop/cart/")
@@ -471,4 +471,4 @@ class CartMinimumTests(StorefrontTestCase):
         self.fill_cart({})
         self.client.get("/shop/cart/")
 
-        self.api.payment_terms.assert_not_called()
+        self.api.payment_terms.assert_called_once_with()

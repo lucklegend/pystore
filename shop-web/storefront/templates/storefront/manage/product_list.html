@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% load shop_format %}
 {% block title %}Manage products · Offsure Shop{% endblock %}
+{% block shipping_picker %}{% endblock %}
 {% block content %}
   <div class="page-head">
     <h1>Manage products</h1>
@@ -13,13 +14,14 @@
   {% if products %}
     <div class="table-wrap">
       <table class="table">
-        <thead><tr><th>Name</th><th>Category</th><th class="num">Price</th><th class="num">Stock</th><th>Visible</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Category</th><th class="num">Price (PHP)</th><th class="num">Price (SGD)</th><th class="num">Stock</th><th>Visible</th><th></th></tr></thead>
         <tbody>
           {% for product in products %}
             <tr>
               <td><a href="{% url 'storefront:product_detail' product.id %}">{{ product.name }}</a></td>
               <td>{{ product.category_name|default:"—" }}</td>
               <td class="num">{{ product.price|money }}</td>
+              <td class="num">{% if product.price_sgd is None %}<span class="muted">Not set</span>{% else %}{{ product.price_sgd|money:"SGD" }}{% endif %}</td>
               <td class="num">{{ product.stock }}</td>
               <td>{% if product.is_active %}Yes{% else %}<span class="muted">No</span>{% endif %}</td>
               <td class="actions">

@@ -135,7 +135,15 @@ class ProductForm(forms.Form):
     name = forms.CharField(max_length=200)
     category = forms.TypedChoiceField(coerce=int, required=False, empty_value=None)
     description = forms.CharField(widget=forms.Textarea(attrs={"rows": 4}), required=False)
-    price = forms.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.00"))
+    price = forms.DecimalField(label="Price (PHP)", max_digits=10, decimal_places=2, min_value=Decimal("0.00"))
+    price_sgd = forms.DecimalField(
+        label="Price (SGD, optional)",
+        required=False,
+        max_digits=10,
+        decimal_places=2,
+        min_value=Decimal("0.00"),
+        help_text="Leave blank if this product isn't sold in Singapore.",
+    )
     stock = forms.IntegerField(min_value=0)
     image_url = forms.URLField(required=False, label="Image URL")
     is_active = forms.BooleanField(required=False, initial=True, label="Visible to customers")
@@ -153,6 +161,8 @@ class ProductForm(forms.Form):
             "category": data["category"],
             "description": data["description"],
             "price": str(data["price"]),
+            # Sent even when blank: shop-api keeps the saved price if the key is left out.
+            "price_sgd": None if data["price_sgd"] is None else str(data["price_sgd"]),
             "stock": data["stock"],
             "image_url": data["image_url"],
             "is_active": data["is_active"],

@@ -13,7 +13,8 @@ from store.paymongo import Checkout, GatewayError, SessionState
 
 
 class FakeGateway:
-    def __init__(self, *, live: bool = False) -> None:
+    def __init__(self, *, live: bool = False, provider: str = "paymongo") -> None:
+        self.provider = provider
         self.live = live
         self.calls: list[tuple[str, str]] = []
         self.checkouts: list[Checkout] = []

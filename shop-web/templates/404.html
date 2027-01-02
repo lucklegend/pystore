@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Not found · Offsure Shop{% endblock %}
+{# The picker comes back to this URL with a GET, which the URL of a failed POST may not take. #}
+{% block shipping_picker %}{% if request.method == "GET" %}{{ block.super }}{% endif %}{% endblock %}
 {% block content %}
   <section class="empty">
     <h1>Page not found</h1>

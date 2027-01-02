@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import account, addresses, auth, manage, shop, sso
+from .views import account, addresses, auth, manage, shipping, shop, sso
 
 app_name = "storefront"
 
@@ -25,6 +25,8 @@ urlpatterns = [
     path("shop/cart/update/<int:product_id>/", shop.cart_update, name="cart_update"),
     path("shop/cart/remove/<int:product_id>/", shop.cart_remove, name="cart_remove"),
     path("shop/cart/address/", shop.cart_address_add, name="cart_address_add"),
+    path("shop/cart/deliver-to/", shipping.cart_deliver_to, name="cart_deliver_to"),
+    path("shop/shipping-country/", shipping.shipping_country, name="shipping_country"),
     path("shop/checkout/", shop.checkout, name="checkout"),
     path("shop/orders/", shop.order_list, name="order_list"),
     path("shop/orders/<int:order_id>/", shop.order_detail, name="order_detail"),

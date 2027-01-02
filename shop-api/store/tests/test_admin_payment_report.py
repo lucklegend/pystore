@@ -88,7 +88,7 @@ class ColumnTests(PaymentListTestCase):
                 "Method",
                 "Status",
                 "Paid at",
-                "PayMongo reference",
+                "Provider reference",
                 "Refund",
             ],
         )
@@ -244,7 +244,9 @@ class SearchTests(PaymentListTestCase):
 
     def test_the_search_box_explains_what_it_searches(self):
         self.assertContains(
-            self.page(), "Search by order number (12 or #12), PayMongo reference (pay_…) or checkout session (cs_…)."
+            self.page(),
+            "Search by order number (12 or #12), provider reference (PayMongo&#x27;s start with pay_) or checkout "
+            "session (PayMongo&#x27;s start with cs_).",
         )
 
 
@@ -419,7 +421,7 @@ class AccessTests(PaymentListTestCase):
                 page = client.get(url)
                 self.assertEqual(page.status_code, 200)
                 self.assertContains(page, "View payment")
-                self.assertContains(page, "PayMongo reference")
+                self.assertContains(page, "Provider reference")
                 self.assertContains(page, "Checkout session")
                 self.assertNotContains(page, 'name="_save"')
                 self.assertNotContains(page, "checkout.example")

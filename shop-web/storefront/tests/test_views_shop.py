@@ -5,6 +5,7 @@ from django.test import SimpleTestCase
 
 from storefront.api import ApiError
 from storefront.templatetags.shop_format import parse_instant
+from storefront.views.shop import CANCEL_THROTTLED
 
 from .helpers import CHECKOUT_URL, CUSTOMER, STAFF, StorefrontTestCase, address, order, page, product
 
@@ -528,6 +529,15 @@ class OrderViewTests(StorefrontTestCase):
 
         self.assertRedirects(response, "/shop/orders/7/", fetch_redirect_response=False)
         self.assertIn("Only pending orders can be cancelled.", self.messages(response))
+
+    def test_a_throttled_cancel_says_to_wait(self):
+        self.log_in()
+        self.api.cancel_order.side_effect = ApiError(429, {"detail": "Request was throttled."})
+
+        response = self.client.post("/shop/orders/7/cancel/")
+
+        self.assertRedirects(response, "/shop/orders/7/", fetch_redirect_response=False)
+        self.assertEqual(self.messages(response), [CANCEL_THROTTLED])
 
     def test_cancel_requires_post_and_login(self):
         self.assertEqual(self.client.get("/shop/orders/7/cancel/").status_code, 405)

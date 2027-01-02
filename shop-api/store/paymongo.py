@@ -35,7 +35,9 @@ TIMEOUT_SECONDS = 4
 # Under a budget, the most of what is left that connecting may take.
 CONNECT_SECONDS = 1.0
 
-SessionStatus = Literal["open", "paid", "expired"]
+# "failed" is a refused attempt on a page that may take another: not payable for certain, nor ended for certain.
+# PayMongo's sessions are never reported so.
+SessionStatus = Literal["open", "paid", "expired", "failed"]
 
 
 @dataclass(frozen=True)
@@ -69,10 +71,38 @@ class SessionState:
     method: str
     # PayMongo's id for the payment once paid, else "".
     payment_id: str
+    # The money taken, once paid, and the order it was asked for. Only HitPay's are read: left as they are here,
+    # they mean "not reported".
+    amount: Decimal | None = None
+    currency: str = ""
+    reference: str = ""
+    # A payment on it has been started and may still take money, whatever its status. Only HitPay reports this.
+    in_progress: bool = False
 
 
 class GatewayError(Exception):
     """PayMongo couldn't be reached, refused the request, or answered with something unreadable."""
+
+
+class NoAnswer(GatewayError):
+    """The call got no answer, so it may have gone through. Only HitPay's client raises this."""
+
+
+class SessionGone(GatewayError):
+    """The provider has no such session, so it can't say whether it was paid. Only HitPay's client raises this."""
+
+
+class SessionUnclear(GatewayError):
+    """The session holds money, or may, but isn't one payment in full. Asking again won't settle it, so staff must.
+
+    Only HitPay's client raises this. `payment_ids` names the payments that took the money, and `state` is what the
+    session counts as once staff have dealt with them.
+    """
+
+    def __init__(self, message: str, *, payment_ids: frozenset[str], state: SessionState) -> None:
+        super().__init__(message)
+        self.payment_ids = payment_ids
+        self.state = state
 
 
 def is_live_key(secret_key: str) -> bool:
@@ -83,6 +113,9 @@ def is_live_key(secret_key: str) -> bool:
 
 class PayMongoClient:
     """Checkout Sessions, called with the secret key. The HTTP session is passed in, so tests can fake it."""
+
+    # Payment.Provider.PAYMONGO's value, spelled out since this module must not import Django.
+    provider = "paymongo"
 
     def __init__(
         self,
@@ -243,7 +276,7 @@ def paid_session_id(raw: bytes) -> str | None:
     """
     try:
         event = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     attributes = field(field(event, "data"), "attributes")
     if field(attributes, "type") != PAID_EVENT:

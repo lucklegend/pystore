@@ -220,7 +220,7 @@ class ExpireUnpaidOrdersTests(TestCase):
         order = self.overdue()
         make_payment(order, "cs_1", status=Payment.Status.PAID)
 
-        (_, outcome), = expire_unpaid_orders(FakeGateway())
+        (_, outcome), = expire_unpaid_orders({Payment.Provider.PAYMONGO: FakeGateway()})
 
         self.assertTrue(outcome.startswith("error"), outcome)
         self.assertNotIn("left as it is", outcome)
@@ -269,7 +269,9 @@ class ExpireUnpaidOrdersTests(TestCase):
         gateway.add("cs_old")
         gateway.during_expire = lambda: start_payment(order, self.user, gateway)
 
-        outcomes = list(expire_unpaid_orders(gateway, now=timezone.now() + timedelta(minutes=10)))
+        gateways = {Payment.Provider.PAYMONGO: gateway}
+
+        outcomes = list(expire_unpaid_orders(gateways, now=timezone.now() + timedelta(minutes=10)))
 
         order.refresh_from_db()
         self.assertEqual([outcome for _, outcome in outcomes], ["cancelled"])

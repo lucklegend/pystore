@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .payment_views import PayMongoWebhookView
+from .payment_views import HitPayWebhookView, PayMongoWebhookView
 from .views import (
     CategoryViewSet,
     CountryListView,
@@ -21,5 +21,6 @@ urlpatterns = [
     path("countries/", CountryListView.as_view(), name="country-list"),
     path("payments/terms/", PaymentTermsView.as_view(), name="payment-terms"),
     path("payments/paymongo/webhook/", PayMongoWebhookView.as_view(), name="paymongo-webhook"),
+    path("payments/hitpay/webhook/", HitPayWebhookView.as_view(), name="hitpay-webhook"),
     *router.urls,
 ]
