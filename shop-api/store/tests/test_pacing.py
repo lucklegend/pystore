@@ -39,15 +39,56 @@ class PacedGatewayTests(SimpleTestCase):
         self.inner.add("req_1")
         self.paced = PacedGateway(self.inner, 2, clock=self.time.clock, sleep=self.time.sleep)
 
-    def test_the_first_call_does_not_wait_and_later_ones_of_any_kind_do(self):
+    def test_the_first_call_does_not_wait_and_later_ones_do(self):
         self.paced.retrieve_session("req_1")
         self.assertEqual(self.time.slept, [])
 
+        self.paced.retrieve_session("req_1")
+
+        self.assertEqual(self.time.slept, [2])
+
+    def test_ending_the_session_just_asked_about_does_not_wait_and_the_next_call_waits_for_both(self):
+        self.paced.retrieve_session("req_1")
+        self.time.now += 0.5
+        self.paced.expire_session("req_1")
+        self.assertEqual(self.time.slept, [])
+
+        self.paced.retrieve_session("req_1")
+
+        self.assertEqual(self.time.slept, [3.5])
+        self.assertEqual([call for call, _ in self.inner.calls], ["retrieve", "expire", "retrieve"])
+
+    def test_a_slow_answer_still_leaves_a_full_wait_after_the_session_is_ended(self):
+        self.paced.retrieve_session("req_1")
+        self.time.now += 10
         self.paced.expire_session("req_1")
         self.paced.retrieve_session("req_1")
 
+        self.assertEqual(self.time.slept, [2])
+
+    def test_ending_any_other_session_waits(self):
+        self.inner.add("req_2")
+        self.paced.retrieve_session("req_1")
+        self.paced.expire_session("req_2")
+        self.paced.expire_session("req_1")
+
         self.assertEqual(self.time.slept, [2, 2])
-        self.assertEqual([call for call, _ in self.inner.calls], ["retrieve", "expire", "retrieve"])
+
+    def test_ending_a_session_twice_waits_the_second_time(self):
+        self.paced.retrieve_session("req_1")
+        self.paced.expire_session("req_1")
+        self.paced.expire_session("req_1")
+
+        self.assertEqual(self.time.slept, [4])
+
+    def test_ending_a_session_that_gave_no_answer_waits(self):
+        self.inner.unreachable.add("req_1")
+        with self.assertRaises(GatewayError):
+            self.paced.retrieve_session("req_1")
+        self.inner.unreachable.clear()
+        self.paced.expire_session("req_1")
+
+        self.assertEqual(self.time.slept, [2])
 
     def test_time_already_passed_counts_toward_the_wait(self):
         self.paced.retrieve_session("req_1")
@@ -83,7 +124,7 @@ class PacedJobTests(TestCase):
         order.payments.update(created_at=long_ago)
         return order
 
-    def run_job(self) -> str:
+    def run_job(self, *args: str) -> str:
         out = StringIO()
         with (
             mock.patch(
@@ -97,7 +138,7 @@ class PacedJobTests(TestCase):
                 ),
             ),
         ):
-            call_command("expire_unpaid_orders", stdout=out)
+            call_command("expire_unpaid_orders", *args, stdout=out)
         return out.getvalue()
 
     def test_every_hitpay_call_of_a_run_is_spaced_out(self):
@@ -109,9 +150,12 @@ class PacedJobTests(TestCase):
         output = self.run_job()
 
         self.assertEqual(output.count(": cancelled"), 5)
-        calls = len(self.gateways[Payment.Provider.HITPAY].calls)
-        self.assertEqual(calls, 15)
-        self.assertEqual(self.time.slept, [HITPAY_CALL_INTERVAL] * (calls - 1))
+        self.assertEqual(
+            [call for call, _ in self.gateways[Payment.Provider.HITPAY].calls], ["retrieve", "retrieve", "expire"] * 5
+        )
+        # An order's check, then the question and the delete straight after it, which the next order's check waits for.
+        one, two = HITPAY_CALL_INTERVAL, HITPAY_CALL_INTERVAL * 2
+        self.assertEqual(self.time.slept, [one, two] * 4 + [one])
 
     def test_peso_orders_neither_wait_nor_come_after_sgd_ones(self):
         sgd = self.overdue(
@@ -128,4 +172,26 @@ class PacedJobTests(TestCase):
 
         positions = [output.index(f"Order #{order.pk} ") for order in [*pesos, sgd]]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(len(self.time.slept), len(self.gateways[Payment.Provider.HITPAY].calls) - 1)
+        # Only between the SGD order's two questions.
+        self.assertEqual(self.time.slept, [HITPAY_CALL_INTERVAL])
+
+    def test_a_run_for_one_provider_leaves_the_others_orders_and_gateway_alone(self):
+        sgd = self.overdue(
+            make_sgd_order(self.user, self.product), "req_1", make_request, Payment.Provider.HITPAY
+        )
+        peso = self.overdue(
+            make_order(self.user, [(self.product, 1)]), "cs_1", make_payment, Payment.Provider.PAYMONGO
+        )
+
+        output = self.run_job("--provider", "paymongo")
+
+        sgd.refresh_from_db()
+        peso.refresh_from_db()
+        self.assertEqual((sgd.status, peso.status), (Order.Status.PENDING, Order.Status.CANCELLED))
+        self.assertIn("1 overdue order(s).", output)
+        self.assertEqual(self.gateways[Payment.Provider.HITPAY].calls, [])
+
+        self.run_job("--provider", "hitpay")
+
+        sgd.refresh_from_db()
+        self.assertEqual(sgd.status, Order.Status.CANCELLED)

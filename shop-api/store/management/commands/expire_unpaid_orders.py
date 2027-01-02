@@ -13,6 +13,7 @@ from store.hitpay import LATE_PAYMENT_WINDOW
 from store.models import Order, Payment
 from store.pacing import PacedGateway
 from store.payments import (
+    PROVIDERS,
     Gateway,
     PaymentInProgress,
     PaymentNeedsStaff,
@@ -67,6 +68,7 @@ def expire_unpaid_orders(
     which start_payment refuses, so the job never cancels an order its shopper may still pay for. That
     is also why it has no --hours option: a shorter deadline would cancel orders still allowed to pay.
     `gateways` holds each provider's gateway, or None for one that is off, and each order gets its currency's.
+    Orders of a provider it doesn't name are left out of the run.
     An order's unpaid sessions, open or recorded expired, are checked first: one found paid
     is marked paid, not cancelled, and one that can't be checked is left for the next run rather than
     risk cancelling money already taken. With its provider off, that leaves an order with an open session
@@ -78,9 +80,10 @@ def expire_unpaid_orders(
     """
     now = now or timezone.now()
     cutoff = now - timedelta(hours=settings.UNPAID_ORDER_HOURS)
-    overdue = Order.objects.filter(status=Order.Status.PENDING, created_at__lt=cutoff).order_by(
-        Case(When(currency=Order.Currency.SGD, then=Value(1)), default=Value(0)), "pk"
-    )
+    currencies = [currency for currency, provider in PROVIDERS.items() if provider in gateways]
+    overdue = Order.objects.filter(
+        status=Order.Status.PENDING, created_at__lt=cutoff, currency__in=currencies
+    ).order_by(Case(When(currency=Order.Currency.SGD, then=Value(1)), default=Value(0)), "pk")
     for order in overdue:
         if dry_run:
             yield order, "would cancel"
@@ -166,11 +169,19 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--dry-run", action="store_true", help="List the orders without changing anything.")
+        parser.add_argument(
+            "--provider",
+            choices=Payment.Provider.values,
+            help="Only handle the orders this provider charges. Schedule each provider by itself, so that a long run of "
+            "paced HitPay calls doesn't hold up PayMongo's orders. Without it, a run handles them all.",
+        )
 
     def handle(self, *args, **options) -> None:
         # No one is waiting on the run, so no time budget: each call to a provider gets the full timeout.
-        gateways = {provider: get_gateway(provider, budget=None) for provider in Payment.Provider}
-        hitpay = gateways[Payment.Provider.HITPAY]
+        chosen = options["provider"]
+        providers = [Payment.Provider(chosen)] if chosen else list(Payment.Provider)
+        gateways = {provider: get_gateway(provider, budget=None) for provider in providers}
+        hitpay = gateways.get(Payment.Provider.HITPAY)
         if hitpay is not None:
             gateways[Payment.Provider.HITPAY] = PacedGateway(hitpay, HITPAY_CALL_INTERVAL)
         outcomes = expire_unpaid_orders(gateways, dry_run=options["dry_run"])

@@ -134,19 +134,21 @@ The webhook only tells shop-api which session to look at. The order is marked pa
 .\.venv\Scripts\python manage.py expire_unpaid_orders             # cancel them
 ```
 
-Run it every 15 minutes or so. Windows Task Scheduler (adjust the paths):
+Run it every 15 minutes or so, as one scheduled job for each provider. The job spaces out its calls to HitPay, so a run with many SGD orders can take longer than 15 minutes, and on its own schedule it doesn't hold up the peso orders' stock. Schedule both, since each handles only its own provider's orders. Without `--provider`, a run handles them all. If you already have a single job scheduled, replace it with these two. Windows Task Scheduler (adjust the paths):
 
 ```powershell
-schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders" /TR "C:\path\to\shop-api\.venv\Scripts\python.exe C:\path\to\shop-api\manage.py expire_unpaid_orders"
+schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders (PayMongo)" /TR "C:\path\to\shop-api\.venv\Scripts\python.exe C:\path\to\shop-api\manage.py expire_unpaid_orders --provider paymongo"
+schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders (HitPay)" /TR "C:\path\to\shop-api\.venv\Scripts\python.exe C:\path\to\shop-api\manage.py expire_unpaid_orders --provider hitpay"
 ```
 
 The job finds `shop-api/.env` from its own install folder, so it doesn't matter which folder the scheduler starts it in. cron:
 
 ```
-*/15 * * * * cd /srv/shop-api && flock -n /tmp/shop-api-expire.lock .venv/bin/python manage.py expire_unpaid_orders
+*/15 * * * * cd /srv/shop-api && flock -n "$HOME/.shop-api-expire-paymongo.lock" .venv/bin/python manage.py expire_unpaid_orders --provider paymongo
+*/15 * * * * cd /srv/shop-api && flock -n "$HOME/.shop-api-expire-hitpay.lock" .venv/bin/python manage.py expire_unpaid_orders --provider hitpay
 ```
 
-Don't let two runs overlap: each paces its own calls to HitPay, so together they use up more of its limit. A run with many SGD orders can take longer than 15 minutes. Task Scheduler skips a start while the last run is still going, by default, and `flock -n` does the same for cron.
+Don't let two runs for HitPay overlap. Each paces only its own calls, so together they use up more of its limit. Task Scheduler skips a start while that task's last run is still going, by default, and `flock -n` does the same for cron. Neither stops a run you start by hand, so check that none is going first. Keep the lock files in a folder that only the job's user can write to, such as its home folder. In `/tmp`, any other user on the server could hold the lock, and the job would stop running without a message.
 
 An order whose session can't be checked is left pending and tried again on the next run, and the command prints why. Either the provider didn't respond, the job found no key for it (its payment is off, or the key is set in the server's environment but not in `shop-api/.env`), or the shop is running in test mode and the order has an unpaid live-mode payment, which test mode can neither check nor close. In the last two cases, give the job the shop's key (the live one, in the last case) and let the next run handle it. Don't cancel the order by changing its status in `/admin/`: that returns the stock while a live payment can still land.
 
@@ -246,7 +248,7 @@ HitPay's docs also give PayNow a maximum of S$5,000 per online payment. The shop
 - **HTTPS.** Set `DJANGO_SECURE_COOKIES=1`. Behind a TLS-terminating proxy, the proxy must pass the original scheme and `SECURE_PROXY_SSL_HEADER` must be set to match. The settings do not set it, and without it an `http://` `next` to an allowed host passes the redirect check. The shop-web to shop-api link (`SHOP_API_URL`) carries the client secret and tokens, so it must be HTTPS or a private network.
 - **Static files.** Run `manage.py collectstatic --noinput` on every release, before the server starts. With `DJANGO_DEBUG=0` file names carry a content hash, and the list of them is written by `collectstatic`: without it every page that links a static file answers 500: `/admin/`, `/cms/` and the browsable `/api/` pages (JSON clients are unaffected). Serve `staticfiles/` (`STATIC_ROOT`) at `/static/` from the web server. A hashed name never changes, so it may be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
 - **Media.** Django serves `/media/` only with `DJANGO_DEBUG=1`. In production the web server must serve `MEDIA_ROOT` at `/media/`, with `X-Content-Type-Options: nosniff`.
-- **HitPay's request limit** covers the whole shop, so a shopper's calls are bounded: Pay now and Cancel take 10 a minute per user each, PHP orders included, and the payment check 30. For an SGD order, a check asks about at most two payment requests, open ones first. `expire_unpaid_orders` asks about them all, at most 30 calls a minute, which is about ten orders a minute at three calls each. It handles PHP orders first, so they don't wait for that. As it asks about every request, once an SGD order has had 10 requests in the key's mode, whatever their status, Pay now makes no more: it still hands back an open one, and otherwise tells the shopper to cancel the order and order the items again. Presses sent together can pass 10 by one batch. PayMongo has no such limit.
+- **HitPay's request limit** covers the whole shop, so a shopper's calls are bounded: Pay now and Cancel take 10 a minute per user each, PHP orders included, and the payment check 30. For an SGD order, a check asks about at most two payment requests, open ones first. `expire_unpaid_orders` asks about them all, at most 30 calls a minute, which is about ten orders a minute at three calls each. Schedule it once for each provider (see **Unpaid orders expire**), so PHP orders don't wait for that. As it asks about every request, once an SGD order has had 10 requests in the key's mode, whatever their status, Pay now makes no more: it still hands back an open one, and otherwise tells the shopper to cancel the order and order the items again. Presses sent together can pass 10 by one batch. PayMongo has no such limit.
 - **Throttle.** The redeem, address-write, Pay now, Cancel and payment check throttles use a per-process cache, so with several workers the limit applies per worker.
 - **Sessions.** Schedule `manage.py clearsessions` (daily is fine). Anonymous visits to `/cms/login/` create session rows that nothing else removes.
 - **Login attempts.** There is no rate limit on password attempts at `/cms/login/`. Add one in the web server.
