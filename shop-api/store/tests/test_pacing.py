@@ -10,7 +10,7 @@ from django.utils import timezone
 from store.management.commands.expire_unpaid_orders import HITPAY_CALL_INTERVAL
 from store.models import Order, Payment
 from store.pacing import PacedGateway
-from store.paymongo import GatewayError
+from store.paymongo import GatewayError, SessionUnclear
 
 from .factories import make_order, make_payment, make_product, make_user
 from .fake_gateway import FakeGateway
@@ -78,6 +78,18 @@ class PacedGatewayTests(SimpleTestCase):
         self.paced.retrieve_session("req_1")
         self.paced.expire_session("req_1")
         self.paced.expire_session("req_1")
+
+        self.assertEqual(self.time.slept, [4])
+
+    def test_ending_a_session_that_was_reported_unclear_does_not_wait(self):
+        unclear = SessionUnclear("it holds money", payment_ids=frozenset({"A"}), state=self.inner.sessions["req_1"])
+        with mock.patch.object(self.inner, "retrieve_session", side_effect=unclear):
+            with self.assertRaises(SessionUnclear):
+                self.paced.retrieve_session("req_1")
+        self.paced.expire_session("req_1")
+        self.assertEqual(self.time.slept, [])
+
+        self.paced.retrieve_session("req_1")
 
         self.assertEqual(self.time.slept, [4])
 

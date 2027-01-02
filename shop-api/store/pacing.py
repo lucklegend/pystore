@@ -3,7 +3,7 @@ import time
 from collections.abc import Callable
 
 from .gateway import Gateway
-from .paymongo import Checkout, SessionState
+from .paymongo import Checkout, SessionState, SessionUnclear
 
 
 class PacedGateway:
@@ -39,7 +39,12 @@ class PacedGateway:
 
     def retrieve_session(self, session_id: str) -> SessionState:
         self.wait()
-        state = self.gateway.retrieve_session(session_id)
+        try:
+            state = self.gateway.retrieve_session(session_id)
+        except SessionUnclear:
+            # An answer too: the caller may end the session if staff have dealt with the money it holds.
+            self.just_asked = session_id
+            raise
         self.just_asked = session_id
         return state
 

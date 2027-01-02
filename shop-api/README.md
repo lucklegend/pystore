@@ -141,14 +141,22 @@ schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders (PayMongo)
 schtasks /Create /SC MINUTE /MO 15 /TN "shop-api expire unpaid orders (HitPay)" /TR "C:\path\to\shop-api\.venv\Scripts\python.exe C:\path\to\shop-api\manage.py expire_unpaid_orders --provider hitpay"
 ```
 
-The job finds `shop-api/.env` from its own install folder, so it doesn't matter which folder the scheduler starts it in. cron:
+The job finds `shop-api/.env` from its own install folder, so it doesn't matter which folder the scheduler starts it in.
+
+For cron, first make a folder for the lock files that only the job's user can open. Run this once as that user:
+
+```bash
+mkdir -m 700 "$HOME/.shop-api"
+```
+
+Then add both lines to that user's crontab:
 
 ```
-*/15 * * * * cd /srv/shop-api && flock -n "$HOME/.shop-api-expire-paymongo.lock" .venv/bin/python manage.py expire_unpaid_orders --provider paymongo
-*/15 * * * * cd /srv/shop-api && flock -n "$HOME/.shop-api-expire-hitpay.lock" .venv/bin/python manage.py expire_unpaid_orders --provider hitpay
+*/15 * * * * cd /srv/shop-api && flock -n "$HOME/.shop-api/expire-paymongo.lock" .venv/bin/python manage.py expire_unpaid_orders --provider paymongo
+*/15 * * * * cd /srv/shop-api && flock -n "$HOME/.shop-api/expire-hitpay.lock" .venv/bin/python manage.py expire_unpaid_orders --provider hitpay
 ```
 
-Don't let two runs for HitPay overlap. Each paces only its own calls, so together they use up more of its limit. Task Scheduler skips a start while that task's last run is still going, by default, and `flock -n` does the same for cron. Neither stops a run you start by hand, so check that none is going first. Keep the lock files in a folder that only the job's user can write to, such as its home folder. In `/tmp`, any other user on the server could hold the lock, and the job would stop running without a message.
+Don't let two runs for HitPay overlap. Each paces only its own calls, so together they use up more of its limit. Task Scheduler skips a start while that task's last run is still going, by default, and `flock -n` does the same for cron. Neither stops a run you start by hand, so check that none is going first. Don't keep the lock files where another user on the server can read or write them, such as `/tmp`. Being able to read one is enough to hold its lock, and the job would then stop running without a message. If the folder is missing, `flock` fails with an error and the job doesn't run.
 
 An order whose session can't be checked is left pending and tried again on the next run, and the command prints why. Either the provider didn't respond, the job found no key for it (its payment is off, or the key is set in the server's environment but not in `shop-api/.env`), or the shop is running in test mode and the order has an unpaid live-mode payment, which test mode can neither check nor close. In the last two cases, give the job the shop's key (the live one, in the last case) and let the next run handle it. Don't cancel the order by changing its status in `/admin/`: that returns the stock while a live payment can still land.
 
